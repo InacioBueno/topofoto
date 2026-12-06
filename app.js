@@ -6,7 +6,7 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 
 /* ---------------- Configurações ---------------- */
-const DEFAULTS = { profile: 'auto', lensMap: {}, deviceId: null, overlap: 70, focal: 26, quality: 92, grid: true, hires: true, vibrate: true, opacity: 40, dir: 'right', base: 'sat' };
+const DEFAULTS = { gpsMode: 'weak', profile: 'auto', lensMap: {}, deviceId: null, overlap: 70, focal: 26, quality: 92, grid: true, hires: true, vibrate: true, opacity: 40, dir: 'right', base: 'sat' };
 const cfg = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('tf.cfg') || '{}'));
 const saveCfg = () => localStorage.setItem('tf.cfg', JSON.stringify(cfg));
 
@@ -812,6 +812,12 @@ function download(blob, name) {
 }
 /* geo.txt do ODM: imagem lon lat alt yaw pitch roll prec_h prec_v (ângulos só p/ radiometria no ODM → 0) */
 const NOFIX_ACC = 50;
+const WEAK_H = 30, WEAK_V = 60; // modo "fraco": o drone RTK (cm) manda, o celular só ajuda a achar vizinhos
+const GPS_MODES = {
+  weak: 'Fraco (drone RTK georreferencia; celular só ajuda)',
+  normal: 'Normal (precisão informada pelo celular)',
+  none: 'Não usar (fotos sem GPS)',
+};
 function geoRows() {
   const withFix = st.photos.filter((p) => p.lat != null);
   return st.photos.map((p) => {
@@ -823,6 +829,7 @@ function geoRows() {
     }
     hacc = Math.max(0.5, hacc || 10);
     vacc = Math.max(1, vacc || hacc * 1.5);
+    if (cfg.gpsMode === 'weak') { hacc = Math.max(hacc, WEAK_H); vacc = Math.max(vacc, WEAK_V); }
     let alt = src.alt;
     if (alt == null) { // sem altitude: pega a mais próxima no tempo; se não houver, 0 com precisão vertical muito baixa
       const wa = st.photos.filter((q) => q.alt != null);
@@ -833,6 +840,7 @@ function geoRows() {
   }).filter(Boolean);
 }
 function geoTxt() {
+  if (cfg.gpsMode === 'none') return null;
   return ['EPSG:4326', ...geoRows().map((r) => [fileName(r.p), r.lon.toFixed(8), r.lat.toFixed(8), (+r.alt).toFixed(3), 0, 0, 0, r.hacc.toFixed(2), r.vacc.toFixed(2), r.estimated ? 'sem_gps_estimado' : `est${r.p.station}`].join(' '))].join('\n') + '\n';
 }
 function gcpReadme() {
@@ -842,7 +850,7 @@ function gcpReadme() {
 PONTOS DE CONTROLE MARCADOS NO TOPOFOTO (${st.session.proj || 'EPSG:31982'})
 ${st_}
   - gcp_list.txt já traz os pixels marcados nas fotos de chão. Quando há gcp_list.txt, o ODM georreferencia pelos
-    pontos e ignora o GPS das fotos (use --use-exif ou --force-gps só se quiser combinar).
+    pontos e ignora o GPS das fotos. Com drone RTK use --force-gps para combinar GCPs + RTK.
   - Para amarrar o drone, marque os MESMOS pontos também nas fotos do drone: abra este gcp_list.txt no GCP Editor Pro
     ou no GCP Interface do WebODM, carregue as fotos do drone e acrescente as marcações (mesmo nome de ponto).
   - gcp_marcacoes.csv lista todas as marcações, inclusive de pontos ainda sem coordenadas.
@@ -851,47 +859,78 @@ ${st_}
 function odmReadme() {
   const n = st.photos.length, noFix = st.photos.filter((p) => p.lat == null).length;
   const lenses = [...new Set(st.photos.map((p) => (p.lens && p.lens.name) || `${p.focal} mm`))].join(', ');
+  const mode = cfg.gpsMode;
+  const gpsTxt = mode === 'weak'
+    ? `FRACO: geo.txt com precisão mínima de ${WEAK_H} m (horizontal) e ${WEAK_V} m (vertical) para TODAS as fotos do celular.
+  O ODM usa a precisão de cada foto como peso: o drone RTK (centímetros, lido do XMP da DJI) domina o
+  georreferenciamento e o GPS do celular só ajuda a escolher quais fotos comparar.`
+    : mode === 'none'
+    ? `NÃO USAR: as fotos saem sem GPS no EXIF e não há geo.txt. O ODM aceita (avisa "GPS position not available")
+  e o posicionamento das fotos do celular vem só da correspondência de imagem com as fotos do drone.
+  Use este modo só se o modo FRACO der problema: sem posição aproximada, a busca de pares fica mais difícil.`
+    : `NORMAL: geo.txt com a precisão que o celular informou (3–10 m ao ar livre). Use só sem drone RTK.`;
   return `TOPOFOTO → OpenDroneMap (ODM / WebODM)
 Levantamento: ${st.session.name}
 Exportado: ${new Date().toLocaleString('pt-BR')}
 Fotos: ${n}  (sem GPS próprio: ${noFix})   Lentes: ${lenses}
 
-ESTRUTURA (pronta para o ODM)
-  images/      fotos JPG com EXIF: GPS (WGS84), GPSDOP/GPSHPositioningError = precisão em metros,
-               direção da câmera, Make/Model, focal real e equivalente 35 mm
-  geo.txt      posições + precisão horizontal/vertical por foto (EPSG:4326). O ODM detecta sozinho na raiz do projeto.
-  posicoes.csv direção (azimute magnético), inclinação e rolagem de cada foto, estação e lente
+METODOLOGIA: drone RTK georreferencia, celular só amarra
+  O georreferenciamento vem das fotos do drone com RTK. As fotos do celular entram no mesmo
+  processamento e se ligam ao bloco do drone pela correspondência de imagem (pontos homólogos).
+  GPS do celular nesta exportação: ${gpsTxt}
+
+ESTRUTURA
+  images/        fotos JPG (EXIF: Make/Model, focal real e 35 mm, direção${mode === 'none' ? '' : ', GPS WGS84 e GPSDOP'})
+${mode === 'none' ? '' : '  geo.txt        posição + precisão horizontal/vertical por foto do celular (EPSG:4326)\n'}  posicoes.csv   direção (azimute magnético), inclinação, rolagem, estação e lente de cada foto
   metadados.json
 
-COMO USAR
-  WebODM: "Select Images and GCP" → selecione todas as fotos de images/ E o arquivo geo.txt juntos.
-  ODM (linha de comando): docker run -ti --rm -v /caminho/projeto:/datasets/code opendronemap/odm --project-path /datasets
-     (deixe images/ e geo.txt dentro de /caminho/projeto)
+MONTAR O PROJETO
+  projeto/images/   fotos do drone RTK + fotos do celular, todas juntas (nomes não colidem)
+  projeto/geo.txt   este geo.txt (só lista as fotos do celular; o drone usa o próprio EXIF/XMP RTK)
+  WebODM: "Select Images and GCP" → selecione todas as fotos + geo.txt juntos.
 
-JUNTAR COM AS FOTOS DO DRONE
-  - Coloque as fotos do drone e estas na MESMA pasta images/ (os nomes não colidem).
-  - O geo.txt só lista as fotos de chão; as do drone continuam usando o GPS do próprio EXIF.
-  - Cada lente/câmera vira um grupo de calibração separado no ODM automaticamente (Make/Model/focal diferentes).
-  - Faça fotos de transição: do drone baixo e do chão, olhando para os mesmos elementos (beirais, muros, quinas),
-    para o ODM conseguir ligar os dois blocos.
-
-OPÇÕES SUGERIDAS (ponto de partida)
-  --feature-quality ultra --min-num-features 16000 --matcher-neighbors 24
+OPÇÕES DO ODM (ponto de partida)
+  --feature-quality ultra --min-num-features 16000 --matcher-neighbors 40
   --pc-quality high --mesh-size 1000000 --use-3dmesh
-  Se a reconstrução se partir em pedaços, aumente --matcher-neighbors (ou 0 = triangulação) e confira a sobreposição.
+  NÃO use --gps-accuracy: ele força o mesmo valor para TODAS as fotos e apaga o peso alto do RTK do drone.
+  Se o bloco do celular sair separado do drone: aumente --matcher-neighbors (60–80) e confira as fotos de transição.
 
-PRECISÃO
-  - O GPS do celular erra de 3 a 10 m (mais em área interna/sob árvores). Fotos sem sinal receberam no geo.txt a
-    posição mais próxima no tempo com precisão de ${NOFIX_ACC} m, marcadas como "sem_gps_estimado".
-  - Altitude do celular é elipsoidal (WGS84); a do drone costuma ser ortométrica (nível do mar). A diferença
-    (ondulação geoidal) pode passar de 5 m no Brasil.
-  - Para precisão cartográfica use pontos de controle (gcp_list.txt) medidos com GNSS RTK, visíveis nas fotos de
-    drone e de chão. Formato: 1ª linha a projeção (ex.: EPSG:31982, SIRGAS 2000 UTM 22S), depois
-    geo_x geo_y geo_z im_x im_y nome_imagem nome_ponto  (mín. 5 pontos, cada um em 3+ fotos).
-    A marcação dos pixels pode ser feita no GCP Interface do WebODM ou no GCP Editor Pro.
+CAPTURA DE TRANSIÇÃO (o que realmente amarra o celular ao drone)
+  - Drone: além do mapeamento, voe órbitas oblíquas baixas em volta da construção (10–15 m, gimbal −30° a −45°)
+    e, onde for seguro, uma passada a 3–5 m com gimbal quase horizontal, olhando para as fachadas.
+  - Celular: comece de longe, mostrando fachada + telhado + terreno, e vá se aproximando. Fotografe para cima os
+    beirais e o topo das paredes, que também aparecem nas oblíquas do drone.
+  - Evite saltos de escala: a distância (e o tamanho do pixel no objeto) deve diminuir aos poucos do drone ao chão.
+  - Entre em casa fotografando a porta de fora para dentro e de dentro para fora.
+
+PLANO B: pontos naturais tirados do modelo do drone
+  Se mesmo assim o celular não se ligar, processe primeiro só o drone RTK, meça no ortomosaico/MDS (QGIS) ou na
+  nuvem de pontos as coordenadas de 5+ detalhes nítidos visíveis do chão (quinas, tampas, cantos de soleira),
+  importe-os na aba Pontos do Topofoto (EPSG:31982), marque-os nas fotos do celular e nas do drone e processe tudo
+  com gcp_list.txt + --force-gps (para o ODM continuar usando também o RTK do drone).
+
+LIMITES (sinceramente)
+  - O ODM não tem "pontos de amarração sem coordenada" nem opção de usar uma câmera só para textura.
+  - Mistura de fotos com e sem georreferência é delicada no ODM (há relatos de modelo inclinado); por isso o
+    padrão é manter o GPS do celular com peso muito baixo em vez de removê-lo.
+  - Altitude do celular é elipsoidal; com ${WEAK_V} m de precisão vertical ela praticamente não influencia.
 ${gcpReadme()}`;
 }
-$('#geoBtn').onclick = () => download(new Blob([geoTxt()], { type: 'text/plain' }), 'geo.txt');
+$('#geoBtn').onclick = () => { const g = geoTxt(); if (!g) return toast('Modo "Não usar GPS" ativo em ⚙️: não há geo.txt'); download(new Blob([g], { type: 'text/plain' }), 'geo.txt'); };
+// Ajusta o EXIF na exportação conforme o modo de GPS
+async function exportBlob(blob) {
+  if (cfg.gpsMode === 'normal') return blob;
+  try {
+    const url = await blobToDataURL(blob), ex = piexif.load(url), G = piexif.GPSIFD;
+    if (cfg.gpsMode === 'none') { ex.GPS = {}; }
+    else if (ex.GPS && ex.GPS[G.GPSLatitude]) {
+      const cur = ex.GPS[G.GPSDOP] ? ex.GPS[G.GPSDOP][0] / ex.GPS[G.GPSDOP][1] : 0;
+      ex.GPS[G.GPSDOP] = [Math.round(Math.max(cur, WEAK_H) * 100), 100];
+    }
+    ex.thumbnail = null; ex['1st'] = {};
+    return dataURLToBlob(piexif.insert(piexif.dump(ex), url));
+  } catch (e) { console.warn('EXIF na exportação', e); return blob; }
+}
 $('#csvBtn').onclick = () => download(new Blob([csv()], { type: 'text/csv' }), `${safeName(st.session.name)}_posicoes.csv`);
 $('#exportBtn').onclick = async () => {
   if (!st.photos.length) return toast('Nenhuma foto ainda');
@@ -902,10 +941,10 @@ $('#exportBtn').onclick = async () => {
       const zip = new JSZip(), chunk = st.photos.slice(k * PART, (k + 1) * PART);
       for (let i = 0; i < chunk.length; i++) {
         btn.textContent = `Preparando ${k * PART + i + 1}/${st.photos.length}…`;
-        const b = await getBlobs(chunk[i].id); if (b) zip.file('images/' + fileName(chunk[i]), b.full);
+        const b = await getBlobs(chunk[i].id); if (b) zip.file('images/' + fileName(chunk[i]), await exportBlob(b.full));
       }
       if (k === 0) {
-        zip.file('geo.txt', geoTxt());
+        const gt = geoTxt(); if (gt) zip.file('geo.txt', gt);
         zip.file('LEIA-ME_ODM.txt', odmReadme());
         const gl = gcpListTxt(), mc = marksCsv();
         if (gl) zip.file('gcp_list.txt', gl);
@@ -944,6 +983,9 @@ function bindRange(id, key, label, suffix) {
   el.oninput = () => { cfg[key] = +el.value; $('#' + label).textContent = cfg[key] + suffix; saveCfg(); applyGhostShift(); updateGuide(); };
 }
 bindRange('overlap', 'overlap', 'ovVal', '%');
+$('#gpsModeSel').innerHTML = Object.entries(GPS_MODES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+$('#gpsModeSel').value = cfg.gpsMode;
+$('#gpsModeSel').onchange = (e) => { cfg.gpsMode = e.target.value; saveCfg(); };
 bindRange('focal', 'focal', 'focalVal', ' mm');
 $('#focal').addEventListener('input', updateLensUI);
 bindRange('quality', 'quality', 'qVal', '');

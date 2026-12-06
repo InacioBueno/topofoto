@@ -38,17 +38,17 @@
 <body>
 <main>
 <header class="top"><img src="icons/icon.svg" alt=""><div><h1>Tutorial Topofoto</h1></div></header>
-<p class="sub">Captura de fotos de chão para modelo 3D de imóvel, junto com o voo de drone, processado no OpenDroneMap (ODM / WebODM). Feito para o Samsung Galaxy S23 Ultra, mas funciona em qualquer Android com Chrome.</p>
+<p class="sub">Captura de fotos de chão para modelo 3D de imóvel, amarradas ao voo de um <b>drone com RTK</b> (DJI Mavic 3 RTK) e processadas juntas no OpenDroneMap (ODM / WebODM). Feito para o Samsung Galaxy S23 Ultra, mas funciona em qualquer Android com Chrome.</p>
 <a class="btn" href="./">Abrir o app</a>
 
 <nav class="toc"><b>Conteúdo</b>
 <ol>
   <li><a href="#instalar">Instalar no celular</a></li>
-  <li><a href="#planejar">Planejar o levantamento</a></li>
+  <li><a href="#planejar">Metodologia e planejamento</a></li>
   <li><a href="#lentes">Lentes do S23 Ultra</a></li>
   <li><a href="#captura">Captura em campo com sobreposição</a></li>
   <li><a href="#cobertura">Conferir a cobertura</a></li>
-  <li><a href="#gcp">Pontos de controle (GCP)</a></li>
+  <li><a href="#gcp">Plano B: pontos naturais do modelo do drone</a></li>
   <li><a href="#exportar">Exportar</a></li>
   <li><a href="#webodm">Processar no WebODM com as fotos do drone</a></li>
   <li><a href="#problemas">Problemas comuns</a></li>
@@ -64,15 +64,31 @@
 </ol>
 <div class="box info"><p>As fotos ficam guardadas <b>dentro do app, no celular</b>, até você exportar. Não limpe os dados do Chrome antes de exportar.</p></div>
 
-<h2 id="planejar"><span class="n">2</span>Planejar o levantamento</h2>
-<p>O drone cobre telhados e o terreno visto de cima. O celular completa o que o drone não vê: fachadas sob beirais, corredores laterais, varandas, áreas internas e o que fica embaixo de árvores.</p>
+<h2 id="planejar"><span class="n">2</span>Metodologia e planejamento</h2>
+<div class="box ok">
+<p><b>Ideia central:</b> quem dá o georreferenciamento é o <b>drone com RTK</b> (precisão de centímetros). O celular não tem RTK, e o GPS dele erra de 3 a 10 m. Por isso as fotos do celular <b>não</b> são usadas para posicionar o modelo: elas se ligam ao bloco do drone pela <b>correspondência de imagem</b> (os mesmos detalhes vistos nas duas câmeras).</p>
+</div>
+<p>Na prática:</p>
 <ul>
-  <li>Crie um <b>levantamento</b> por imóvel ou por dia (tela inicial → <b>+ Novo levantamento</b>). O nome vai para o nome dos arquivos.</li>
-  <li>Divida o imóvel em trechos: cada fachada, cada corredor, cada cômodo. Para cada trecho, decida entre <b>faixa</b> (andar ao longo) e <b>estação</b> (girar parado no lugar).</li>
-  <li>Espalhe os <b>alvos de controle</b> antes de fotografar: pelo menos 5, bem distribuídos e visíveis do drone e do chão. Meça com GNSS RTK.</li>
-  <li>Prefira dia nublado ou luz uniforme. Sol forte com sombra dura atrapalha a junção das fotos.</li>
+  <li>No app, em <b>⚙️ → GPS do celular na exportação</b>, deixe <b>Fraco</b> (é o padrão). As fotos do celular vão para o ODM com precisão declarada de <b>30 m na horizontal e 60 m na vertical</b>. As do drone entram com os centímetros do RTK, que o ODM lê sozinho do arquivo da DJI.</li>
+  <li>O ODM pesa cada foto pela precisão declarada. O RTK do drone domina o ajuste, e o GPS do celular serve só para indicar quais fotos estão perto umas das outras.</li>
+  <li><b>Não precisa de alvos de controle.</b> O que amarra o celular ao drone é a <b>captura de transição</b> (abaixo). Os pontos de controle ficam como plano B.</li>
 </ul>
-
+<h3>Voo do drone (Mavic 3 RTK)</h3>
+<ul>
+  <li><b>Mapeamento normal</b> com RTK fixo, como você já faz (nadir, 70–80% de sobreposição).</li>
+  <li><b>Oblíquas</b> em volta da construção: missão oblíqua ou órbita com gimbal entre −30° e −45°.</li>
+  <li><b>Órbita baixa de transição</b>: 10–15 m de altura, gimbal −30° a −45°, cobrindo todas as fachadas e beirais.</li>
+  <li>Onde for seguro, uma <b>passada bem baixa</b> (3–5 m) com gimbal quase horizontal, olhando de frente para as fachadas.</li>
+</ul>
+<h3>Fotos do celular</h3>
+<ul>
+  <li>Crie um <b>levantamento</b> por imóvel ou por dia (tela inicial → <b>+ Novo levantamento</b>).</li>
+  <li><b>Transição primeiro:</b> comece de longe, com a fachada inteira, o telhado e o terreno no quadro, que é o que o drone também viu. Vá se aproximando aos poucos e fotografe <b>para cima</b> os beirais e o topo das paredes, que aparecem nas oblíquas do drone.</li>
+  <li><b>Sem saltos de escala:</b> a distância até o objeto deve diminuir gradualmente, do drone até o detalhe do chão. Ir direto de 60 m para 1 m quebra a ligação.</li>
+  <li>Depois cubra o que o drone não vê: sob beirais, corredores laterais, varandas, áreas internas e o que fica embaixo de árvores.</li>
+  <li>Prefira o mesmo dia e a mesma luz do voo, de preferência com céu nublado ou luz uniforme. Sombra dura que muda de lugar atrapalha a correspondência.</li>
+</ul>
 <h2 id="lentes"><span class="n">3</span>Lentes do S23 Ultra</h2>
 <p>O app reconhece o S23 Ultra e grava no EXIF a focal real de cada lente. Assim o ODM separa cada lente em um grupo de calibração próprio.</p>
 <table>
@@ -100,7 +116,7 @@
 <ul>
   <li><b>Giro desde a última</b>: quantos graus você girou desde a última foto, e o <b>alvo</b> calculado pela lente e pela sobreposição (≈22° na 1x com 70%).</li>
   <li>A barra fica <span style="color:var(--ok)">verde</span> na faixa certa e <span style="color:var(--bad)">vermelha</span> se passou do ponto, o que deixa um buraco na cobertura. Nesse caso volte um pouco.</li>
-  <li><b>Deslocamento</b>: distância andada desde a última foto, pelo GPS. É só uma referência, porque o GPS do celular oscila de 3 a 10 m.</li>
+  <li><b>Deslocamento</b>: distância andada desde a última foto, pelo GPS do celular. É só uma referência, porque ele oscila de 3 a 10 m.</li>
   <li><b>Auto: on</b> fotografa sozinho quando o giro atinge o alvo. É ótimo em estações: gire devagar e deixe o app disparar.</li>
 </ul>
 <h3>Duas formas de fotografar</h3>
@@ -113,7 +129,7 @@
 <h3>Ligar o chão ao drone</h3>
 <ul>
   <li>Faça <b>fotos de transição</b>: de longe, mostrando a fachada inteira com o telhado e o terreno, e depois se aproximando. O drone deve ter fotos oblíquas baixas (45°) das mesmas fachadas.</li>
-  <li>Fotografe os mesmos elementos marcantes dos dois lados: quinas, portões, beirais e os alvos.</li>
+  <li>Fotografe os mesmos elementos marcantes dos dois lados: quinas, portões, beirais, calhas e cantos de telhado.</li>
   <li>Ao entrar em casa, fotografe a porta de fora para dentro e de dentro para fora, para ligar o interno ao externo.</li>
 </ul>
 <h3>Dicas de qualidade</h3>
@@ -132,84 +148,75 @@
   <li><b>Fotos</b>: galeria agrupada por estação. Toque para ver em tela cheia, marcar alvos ou apagar.</li>
 </ul>
 
-<h2 id="gcp"><span class="n">6</span>Pontos de controle (GCP)</h2>
-<p>São os pontos de controle que dão <b>precisão cartográfica</b> ao modelo. O GPS do celular serve apenas como posição aproximada.</p>
-<h3>Cadastrar as coordenadas</h3>
+<h2 id="gcp"><span class="n">6</span>Plano B: pontos naturais do modelo do drone</h2>
+<p>Use só se, no processamento, as fotos do celular <b>não se ligarem</b> ao bloco do drone (ficarem soltas ou num modelo separado). A ideia é usar o próprio drone RTK como fonte de coordenadas, sem alvos nem GNSS no chão.</p>
 <ol>
-  <li>Em 🗺️ → <b>Pontos</b>, confira o <b>sistema de coordenadas</b>: o padrão é <code>EPSG:31982</code>, SIRGAS 2000 / UTM 22S, que atende Castro e a maior parte do Paraná. A lista também oferece 21S, 23S e 24S, para trabalhos em outras regiões.</li>
-  <li>Toque em <b>Importar CSV/TXT</b> e escolha o arquivo exportado do RTK, com uma linha por ponto:
+  <li>Processe primeiro <b>só as fotos do drone</b> no WebODM.</li>
+  <li>No QGIS (ortomosaico + MDS) ou na nuvem de pontos, meça <b>E, N e cota</b> de 5 ou mais detalhes nítidos que também aparecem nas fotos do celular: quinas de muro, cantos de soleira, tampas de caixa, cantos de calçada. Espalhe bem esses pontos.</li>
+  <li>Monte um CSV <code>nome;E;N;h</code> e importe em 🗺️ → <b>Pontos</b> → <b>Importar CSV/TXT</b>. O sistema padrão é <code>EPSG:31982</code>, SIRGAS 2000 / UTM 22S, que atende Castro. O app avisa se as coordenadas estiverem longe das fotos (fuso errado ou E/N trocados).
 <pre>nome;E;N;h
-GCP01;594312,45;7263108,72;1003,25
-GCP02;594330,10;7263121,04;1002,80</pre>
-  Vírgula, ponto e vírgula, tab ou espaço funcionam, e vírgula decimal também. O cabeçalho é ignorado.</li>
-  <li>Ou toque em <b>+ Ponto</b> e digite. Também dá para marcar primeiro e preencher as coordenadas depois.</li>
+Q01;594312,45;7263108,72;1003,25
+Q02;594330,10;7263121,04;1002,80</pre></li>
+  <li>Em <b>Fotos</b>, abra uma foto, toque em <b>📍 Marcar alvo</b>, toque no detalhe e acerte o centro na <b>lupa</b> (zoom até 16×). Marque cada ponto em <b>3 ou mais fotos</b> do celular.</li>
+  <li>Marque os mesmos pontos também em fotos do drone, no GCP Interface do WebODM ou no GCP Editor Pro, abrindo o <code>gcp_list.txt</code> exportado.</li>
+  <li>Processe tudo com <code>gcp_list.txt</code> + <code>--force-gps</code>, para o ODM usar os pontos <b>e</b> o RTK do drone.</li>
 </ol>
-<h3>Marcar o alvo nas fotos</h3>
-<ol>
-  <li>Em <b>Fotos</b>, abra uma foto onde o alvo aparece e toque em <b>📍 Marcar alvo</b>.</li>
-  <li>Toque sobre o alvo. Abre uma <b>lupa</b>: toque nela para mover a cruz até o <b>centro exato</b> do alvo e use <kbd>+</kbd>/<kbd>−</kbd> para mudar o zoom (até 16×).</li>
-  <li>Escolha o ponto na lista e toque em <b>Salvar marcação</b>.</li>
-  <li>Marque cada ponto em <b>pelo menos 3 fotos</b>, de ângulos diferentes. Na aba Pontos, a linha fica verde quando o ponto tem 3 fotos e coordenadas.</li>
-</ol>
-<div class="box"><p>Alvo bom: xadrez preto e branco de 30–50 cm, plano, firme, sem reflexo, visível do drone e de onde você fotografa no chão.</p></div>
-
+<div class="box"><p>A precisão desses pontos é a do modelo do drone (alguns centímetros). Eles servem para amarrar, não para melhorar a precisão do drone.</p></div>
 <h2 id="exportar"><span class="n">7</span>Exportar</h2>
 <p>Em 🗺️ → <b>Fotos</b> → <b>Exportar projeto ODM (ZIP)</b>. O arquivo vai para a pasta <b>Downloads</b> do celular. Acima de 120 fotos ele é dividido em partes. Passe para o computador por cabo, Google Drive ou Quick Share.</p>
 <table>
 <tr><th>Arquivo</th><th>Para que serve</th></tr>
 <tr><td><code>images/</code></td><td>JPGs com EXIF: GPS (WGS84), precisão em metros (GPSDOP), direção, aparelho, focal real e 35 mm. O nome leva a lente, ex.: <code>Casa_0012_main.jpg</code>.</td></tr>
-<tr><td><code>geo.txt</code></td><td>Posição + precisão horizontal/vertical de cada foto, no formato do ODM. Fotos sem GPS recebem a posição mais próxima no tempo com precisão de 50 m, para o ODM não confiar nelas.</td></tr>
-<tr><td><code>gcp_list.txt</code></td><td>Pontos de controle com os pixels marcados nas fotos de chão (só aparece se houver marcações com coordenadas).</td></tr>
+<tr><td><code>geo.txt</code></td><td>Posição aproximada + precisão de cada foto do celular, no formato do ODM. No modo <b>Fraco</b>, a precisão é de no mínimo 30 m (horizontal) e 60 m (vertical). Fotos sem GPS recebem a posição mais próxima no tempo. Não é gerado no modo <b>Não usar</b>.</td></tr>
+<tr><td><code>gcp_list.txt</code></td><td>Só no plano B: pontos naturais com os pixels marcados nas fotos do celular.</td></tr>
 <tr><td><code>gcp_marcacoes.csv</code></td><td>Todas as marcações, inclusive de pontos ainda sem coordenadas.</td></tr>
 <tr><td><code>posicoes.csv</code></td><td>Direção, inclinação, rolagem, estação e lente de cada foto.</td></tr>
 <tr><td><code>LEIA-ME_ODM.txt</code></td><td>Resumo do levantamento e instruções.</td></tr>
 </table>
 <p>Os botões <b>geo.txt</b>, <b>CSV</b> e, na aba Pontos, <b>gcp_list.txt</b> baixam cada arquivo separado.</p>
 
-<h2 id="webodm"><span class="n">8</span>Processar no WebODM com as fotos do drone</h2>
-<h3>Montar a pasta do projeto</h3>
+<h2 id="webodm"><span class="n">8</span>Processar no WebODM com as fotos do drone RTK</h2>
+<h3>Montar o projeto</h3>
 <pre>projeto/
-  images/        ← fotos do drone + fotos do Topofoto, todas juntas
-  geo.txt        ← do Topofoto (só lista as fotos de chão; o drone usa o próprio EXIF)
-  gcp_list.txt   ← pontos marcados no chão + marcados no drone (passo abaixo)</pre>
-<h3>Completar os GCPs nas fotos do drone</h3>
-<ol>
-  <li>No WebODM, abra o <b>GCP Interface</b> (ou use o GCP Editor Pro).</li>
-  <li>Carregue o <code>gcp_list.txt</code> do Topofoto e as fotos do drone.</li>
-  <li>Marque os <b>mesmos pontos, com o mesmo nome</b>, em pelo menos 3 fotos do drone cada.</li>
-  <li>Salve o <code>gcp_list.txt</code> final, que passa a conter as marcações do chão e do drone.</li>
-</ol>
-<h3>Criar a tarefa</h3>
-<ol>
-  <li>WebODM → <b>Select Images and GCP</b> → selecione <b>todas as fotos</b> + <code>geo.txt</code> + <code>gcp_list.txt</code>.</li>
-  <li>Opções sugeridas como ponto de partida:
+  images/      ← fotos do drone RTK + fotos do Topofoto, todas juntas
+  geo.txt      ← do Topofoto (só lista as fotos do celular, com precisão de 30 m)
+  gcp_list.txt ← só se usar o plano B</pre>
+<p>No WebODM: <b>Select Images and GCP</b> → selecione todas as fotos + <code>geo.txt</code> (e o <code>gcp_list.txt</code>, se houver).</p>
+<h3>Opções sugeridas (ponto de partida)</h3>
 <pre>--feature-quality ultra
 --min-num-features 16000
---matcher-neighbors 24
+--matcher-neighbors 40
 --pc-quality high
 --mesh-size 1000000
---use-3dmesh</pre></li>
-  <li>Linha de comando (Docker), equivalente:
+--use-3dmesh</pre>
+<p>Com plano B, acrescente <code>--force-gps</code>.</p>
+<div class="box bad"><p><b>Não use <code>--gps-accuracy</code>.</b> Ele força o mesmo valor de precisão para <b>todas</b> as fotos e apaga a diferença entre o RTK do drone e o GPS do celular.</p></div>
+<p>Linha de comando (Docker), equivalente:</p>
 <pre>docker run -ti --rm -v /caminho/projeto:/datasets/code opendronemap/odm \
   --project-path /datasets --feature-quality ultra --min-num-features 16000 \
-  --matcher-neighbors 24 --pc-quality high --mesh-size 1000000 --use-3dmesh</pre></li>
-</ol>
-<div class="box info">
-<p><b>Com gcp_list.txt</b>, o ODM georreferencia pelos pontos e ignora o GPS das fotos. Adicione <code>--use-exif</code> ou <code>--force-gps</code> só se quiser combinar os dois.</p>
-<p><b>Altitude:</b> a do celular é elipsoidal (WGS84) e a do drone costuma ser ortométrica (nível do mar). A diferença pode passar de 5 m no Brasil, e os GCPs resolvem isso.</p>
-</div>
-<h3>Se a reconstrução se partir em pedaços</h3>
+  --matcher-neighbors 40 --pc-quality high --mesh-size 1000000 --use-3dmesh</pre>
+<h3>Por que isso funciona no ODM</h3>
 <ul>
-  <li>Aumente <code>--matcher-neighbors</code> (32, 48) ou use <code>0</code> (triangulação pelas posições).</li>
-  <li>Faltam fotos de transição entre o drone e o chão. Volte e complete.</li>
-  <li>Confira se as fotos de chão têm 70–80% de sobreposição e mudança de ponto de vista (ver regra de ouro).</li>
+  <li>O ODM lê a precisão de cada foto. Nas fotos da DJI com RTK ela vem dos campos de desvio padrão RTK gravados pelo drone (centímetros). Nas do celular vem do <code>geo.txt</code> (30 m / 60 m). Essas precisões viram pesos no ajuste, e o drone manda.</li>
+  <li>O GPS aproximado do celular ajuda o ODM a escolher quais pares de fotos comparar. Por isso o padrão é <b>Fraco</b>, e não <b>Não usar</b>.</li>
 </ul>
-
+<h3>Se as fotos do celular ficarem soltas</h3>
+<ul>
+  <li>Aumente <code>--matcher-neighbors</code> para 60–80.</li>
+  <li>Faltam fotos de transição: órbita baixa do drone e fotos de chão de longe para perto, olhando para os mesmos beirais.</li>
+  <li>Use o <a href="#gcp">plano B</a> (pontos naturais do modelo do drone).</li>
+</ul>
+<h3>Limites, sinceramente</h3>
+<ul>
+  <li>O ODM <b>não tem</b> pontos de amarração sem coordenada, nem opção de usar uma câmera só para textura.</li>
+  <li>Misturar fotos com e sem georreferência é delicado no ODM: há relatos na comunidade de modelo inclinado e de erro "Cannot process dataset". Por isso o app mantém o GPS do celular com peso baixíssimo em vez de removê-lo. O modo <b>Não usar</b> existe para testar se for preciso.</li>
+  <li>Programas comerciais como o Agisoft Metashape permitem simplesmente desligar a referência das fotos do celular. Se um dia o ODM não der conta, os mesmos arquivos servem lá.</li>
+</ul>
 <h2 id="problemas"><span class="n">9</span>Problemas comuns</h2>
 <table>
 <tr><th>Sintoma</th><th>O que fazer</th></tr>
 <tr><td>"Dir" com asterisco ou direção errada</td><td>Faça um "8" no ar para calibrar a bússola. Afaste-se de metal e de ímãs (capinhas magnéticas atrapalham).</td></tr>
-<tr><td>GPS ±30 m ou "sem sinal"</td><td>Normal em área interna. A foto vale do mesmo jeito: a geometria vem da sobreposição e dos GCPs.</td></tr>
+<tr><td>GPS ±30 m ou "sem sinal"</td><td>Normal em área interna. A foto vale do mesmo jeito: a posição vem da correspondência com as fotos do drone RTK, não do GPS do celular.</td></tr>
 <tr><td>Botão de lente diz que só há uma câmera</td><td>O Chrome desse aparelho libera só a principal. Use a 1x, que é a melhor para fotogrametria.</td></tr>
 <tr><td>Câmera preta</td><td>Feche outros apps de câmera. Em Configurações do Android → Apps → Chrome → Permissões, libere a câmera.</td></tr>
 <tr><td>Exportação travou</td><td>Com muitas fotos, espere: o ZIP é montado no celular. Se faltar memória, exporte por partes, criando um levantamento por trecho.</td></tr>

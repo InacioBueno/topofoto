@@ -110,6 +110,10 @@
     <label class="field">Qualidade JPEG: <b id="qVal">92</b>
       <input id="quality" type="range" min="70" max="100" step="1" value="92">
     </label>
+    <label class="field">GPS do celular na exportação para o ODM
+      <select id="gpsModeSel"></select>
+    </label>
+    <p class="hint">Com drone RTK use <b>Fraco</b>: as fotos do celular entram com precisão de 30 m (horizontal) e 60 m (vertical), e quem georreferencia é o drone. As fotos continuam guardando o GPS original; isto só muda o que sai na exportação.</p>
     <label class="check"><input id="gridChk" type="checkbox" checked> Mostrar grade de terços</label>
     <label class="check"><input id="hiresChk" type="checkbox" checked> Usar foto em resolução máxima quando o navegador permitir</label>
     <label class="check"><input id="beepChk" type="checkbox" checked> Vibrar ao fotografar</label>
@@ -152,7 +156,7 @@
 
   <div class="tabpane" id="tab-gcp">
     <div class="gcp-body">
-      <p class="hint">Pontos de controle (alvos) medidos com GNSS RTK. Marque cada alvo em pelo menos 3 fotos; o app gera o <b>gcp_list.txt</b> do ODM com os pixels já marcados.</p>
+      <p class="hint"><b>Opcional (plano B).</b> Com drone RTK, normalmente não precisa: as fotos do celular se ligam ao drone pela imagem. Se não ligarem, meça no modelo do drone as coordenadas de detalhes nítidos (quinas, tampas), importe aqui e marque-os em 3 ou mais fotos. O app gera o <b>gcp_list.txt</b> do ODM.</p>
       <label class="field">Sistema de coordenadas dos pontos
         <input id="gcpProj" type="text" list="projList" placeholder="EPSG:31982">
         <datalist id="projList">
