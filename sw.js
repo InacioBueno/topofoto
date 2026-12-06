@@ -1,5 +1,5 @@
 // Topofoto service worker: app funciona offline; mapas (tiles) usam a rede com cache leve.
-const VERSION = 'tf-v2';
+const VERSION = 'tf-v3';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/piexif.js', 'vendor/jszip.min.js', 'vendor/leaflet.js', 'vendor/leaflet.css',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];

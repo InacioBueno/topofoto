@@ -394,7 +394,10 @@ function buildExif(base, meta) {
     ex.GPS[G.GPSLatitudeRef] = meta.lat >= 0 ? 'N' : 'S'; ex.GPS[G.GPSLatitude] = dms(meta.lat);
     ex.GPS[G.GPSLongitudeRef] = meta.lon >= 0 ? 'E' : 'W'; ex.GPS[G.GPSLongitude] = dms(meta.lon);
     if (meta.alt != null) { ex.GPS[G.GPSAltitudeRef] = meta.alt < 0 ? 1 : 0; ex.GPS[G.GPSAltitude] = [Math.round(Math.abs(meta.alt) * 100), 100]; }
-    if (meta.acc != null) ex.GPS[G.GPSHPositioningError] = [Math.round(meta.acc * 100), 100];
+    if (meta.acc != null) {
+      ex.GPS[G.GPSHPositioningError] = [Math.round(meta.acc * 100), 100];
+      ex.GPS[G.GPSDOP] = [Math.round(meta.acc * 100), 100]; // OpenSfM/ODM lê o GPSDOP como precisão em metros
+    }
     ex.GPS[G.GPSMapDatum] = 'WGS-84';
     const u = new Date(meta.geoT || meta.t);
     ex.GPS[G.GPSDateStamp] = `${u.getUTCFullYear()}:${pad(u.getUTCMonth() + 1)}:${pad(u.getUTCDate())}`;
@@ -638,6 +641,75 @@ function download(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
 }
+/* geo.txt do ODM: imagem lon lat alt yaw pitch roll prec_h prec_v (ângulos só p/ radiometria no ODM → 0) */
+const NOFIX_ACC = 50;
+function geoRows() {
+  const withFix = st.photos.filter((p) => p.lat != null);
+  return st.photos.map((p) => {
+    let src = p, hacc = p.acc, vacc = p.altAcc, estimated = false;
+    if (p.lat == null) { // sem GPS (área interna): usa a posição conhecida mais próxima no tempo, com precisão baixa
+      if (!withFix.length) return null;
+      src = withFix.reduce((a, b) => (Math.abs(b.t - p.t) < Math.abs(a.t - p.t) ? b : a));
+      hacc = Math.max(NOFIX_ACC, src.acc || 0); vacc = null; estimated = true;
+    }
+    hacc = Math.max(0.5, hacc || 10);
+    vacc = Math.max(1, vacc || hacc * 1.5);
+    let alt = src.alt;
+    if (alt == null) { // sem altitude: pega a mais próxima no tempo; se não houver, 0 com precisão vertical muito baixa
+      const wa = st.photos.filter((q) => q.alt != null);
+      if (wa.length) { alt = wa.reduce((a, b) => (Math.abs(b.t - p.t) < Math.abs(a.t - p.t) ? b : a)).alt; vacc = Math.max(vacc, 30); }
+      else { alt = 0; vacc = 1000; }
+    }
+    return { p, lon: src.lon, lat: src.lat, alt, hacc, vacc, estimated };
+  }).filter(Boolean);
+}
+function geoTxt() {
+  return ['EPSG:4326', ...geoRows().map((r) => [fileName(r.p), r.lon.toFixed(8), r.lat.toFixed(8), (+r.alt).toFixed(3), 0, 0, 0, r.hacc.toFixed(2), r.vacc.toFixed(2), r.estimated ? 'sem_gps_estimado' : `est${r.p.station}`].join(' '))].join('\n') + '\n';
+}
+function odmReadme() {
+  const n = st.photos.length, noFix = st.photos.filter((p) => p.lat == null).length;
+  const lenses = [...new Set(st.photos.map((p) => (p.lens && p.lens.name) || `${p.focal} mm`))].join(', ');
+  return `TOPOFOTO → OpenDroneMap (ODM / WebODM)
+Levantamento: ${st.session.name}
+Exportado: ${new Date().toLocaleString('pt-BR')}
+Fotos: ${n}  (sem GPS próprio: ${noFix})   Lentes: ${lenses}
+
+ESTRUTURA (pronta para o ODM)
+  images/      fotos JPG com EXIF: GPS (WGS84), GPSDOP/GPSHPositioningError = precisão em metros,
+               direção da câmera, Make/Model, focal real e equivalente 35 mm
+  geo.txt      posições + precisão horizontal/vertical por foto (EPSG:4326). O ODM detecta sozinho na raiz do projeto.
+  posicoes.csv direção (azimute magnético), inclinação e rolagem de cada foto, estação e lente
+  metadados.json
+
+COMO USAR
+  WebODM: "Select Images and GCP" → selecione todas as fotos de images/ E o arquivo geo.txt juntos.
+  ODM (linha de comando): docker run -ti --rm -v /caminho/projeto:/datasets/code opendronemap/odm --project-path /datasets
+     (deixe images/ e geo.txt dentro de /caminho/projeto)
+
+JUNTAR COM AS FOTOS DO DRONE
+  - Coloque as fotos do drone e estas na MESMA pasta images/ (os nomes não colidem).
+  - O geo.txt só lista as fotos de chão; as do drone continuam usando o GPS do próprio EXIF.
+  - Cada lente/câmera vira um grupo de calibração separado no ODM automaticamente (Make/Model/focal diferentes).
+  - Faça fotos de transição: do drone baixo e do chão, olhando para os mesmos elementos (beirais, muros, quinas),
+    para o ODM conseguir ligar os dois blocos.
+
+OPÇÕES SUGERIDAS (ponto de partida)
+  --feature-quality ultra --min-num-features 16000 --matcher-neighbors 24
+  --pc-quality high --mesh-size 1000000 --use-3dmesh
+  Se a reconstrução se partir em pedaços, aumente --matcher-neighbors (ou 0 = triangulação) e confira a sobreposição.
+
+PRECISÃO
+  - O GPS do celular erra de 3 a 10 m (mais em área interna/sob árvores). Fotos sem sinal receberam no geo.txt a
+    posição mais próxima no tempo com precisão de ${NOFIX_ACC} m, marcadas como "sem_gps_estimado".
+  - Altitude do celular é elipsoidal (WGS84); a do drone costuma ser ortométrica (nível do mar). A diferença
+    (ondulação geoidal) pode passar de 5 m no Brasil.
+  - Para precisão cartográfica use pontos de controle (gcp_list.txt) medidos com GNSS RTK, visíveis nas fotos de
+    drone e de chão. Formato: 1ª linha a projeção (ex.: EPSG:31983), depois
+    geo_x geo_y geo_z im_x im_y nome_imagem nome_ponto  (mín. 5 pontos, cada um em 3+ fotos).
+    A marcação dos pixels pode ser feita no GCP Interface do WebODM ou no GCP Editor Pro.
+`;
+}
+$('#geoBtn').onclick = () => download(new Blob([geoTxt()], { type: 'text/plain' }), 'geo.txt');
 $('#csvBtn').onclick = () => download(new Blob([csv()], { type: 'text/csv' }), `${safeName(st.session.name)}_posicoes.csv`);
 $('#exportBtn').onclick = async () => {
   if (!st.photos.length) return toast('Nenhuma foto ainda');
@@ -648,9 +720,11 @@ $('#exportBtn').onclick = async () => {
       const zip = new JSZip(), chunk = st.photos.slice(k * PART, (k + 1) * PART);
       for (let i = 0; i < chunk.length; i++) {
         btn.textContent = `Preparando ${k * PART + i + 1}/${st.photos.length}…`;
-        const b = await getBlobs(chunk[i].id); if (b) zip.file(fileName(chunk[i]), b.full);
+        const b = await getBlobs(chunk[i].id); if (b) zip.file('images/' + fileName(chunk[i]), b.full);
       }
       if (k === 0) {
+        zip.file('geo.txt', geoTxt());
+        zip.file('LEIA-ME_ODM.txt', odmReadme());
         zip.file('posicoes.csv', csv());
         zip.file('metadados.json', JSON.stringify({ levantamento: st.session.name, exportado: new Date().toISOString(), convencoes: { heading_deg: 'azimute magnético da câmera (0=N, horário)', tilt_deg: '0=horizonte, positivo para cima', roll_deg: 'giro em torno do eixo da câmera' }, fotos: st.photos }, null, 1));
       }
@@ -661,7 +735,7 @@ $('#exportBtn').onclick = async () => {
     }
     toast('Exportação concluída: veja a pasta Downloads', 3500);
   } catch (e) { toast('Erro na exportação: ' + e.message, 5000); }
-  finally { btn.disabled = false; btn.textContent = 'Exportar ZIP (fotos + CSV)'; }
+  finally { btn.disabled = false; btn.textContent = 'Exportar projeto ODM (ZIP)'; }
 };
 
 /* ---------------- Navegação ---------------- */
