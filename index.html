@@ -122,7 +122,7 @@
 <!-- Cobertura -->
 <section id="coverage" class="screen panel">
   <header><button class="back">←</button><h2>Cobertura</h2>
-    <div class="tabs"><button class="tab active" data-tab="map">Mapa</button><button class="tab" data-tab="sphere">Direções</button><button class="tab" data-tab="list">Fotos</button></div>
+    <div class="tabs"><button class="tab active" data-tab="map">Mapa</button><button class="tab" data-tab="sphere">Direções</button><button class="tab" data-tab="list">Fotos</button><button class="tab" data-tab="gcp">Pontos</button></div>
   </header>
   <div class="tabpane active" id="tab-map">
     <div id="map"></div>
@@ -147,15 +147,58 @@
     <p id="storageInfo" class="hint"></p>
     <div id="gallery"></div>
   </div>
+
+  <div class="tabpane" id="tab-gcp">
+    <div class="gcp-body">
+      <p class="hint">Pontos de controle (alvos) medidos com GNSS RTK. Marque cada alvo em pelo menos 3 fotos; o app gera o <b>gcp_list.txt</b> do ODM com os pixels já marcados.</p>
+      <label class="field">Sistema de coordenadas dos pontos
+        <input id="gcpProj" type="text" list="projList" placeholder="EPSG:31983">
+        <datalist id="projList">
+          <option value="EPSG:31982">SIRGAS 2000 / UTM 22S</option>
+          <option value="EPSG:31983">SIRGAS 2000 / UTM 23S</option>
+          <option value="EPSG:31984">SIRGAS 2000 / UTM 24S</option>
+          <option value="EPSG:31985">SIRGAS 2000 / UTM 25S</option>
+          <option value="EPSG:31981">SIRGAS 2000 / UTM 21S</option>
+          <option value="EPSG:4326">WGS84 longitude/latitude</option>
+        </datalist>
+      </label>
+      <p class="hint">Use a ordem do sistema: em UTM, X = Este e Y = Norte; em EPSG:4326, X = longitude e Y = latitude. Z em metros.</p>
+      <div class="list-actions">
+        <button id="gcpAdd" class="btn ghost">+ Ponto</button>
+        <button id="gcpImport" class="btn ghost">Importar CSV/TXT</button>
+        <button id="gcpExport" class="btn primary">gcp_list.txt</button>
+        <input id="gcpFile" type="file" accept=".csv,.txt,text/plain,text/csv" hidden>
+      </div>
+      <p class="hint">Importação: uma linha por ponto, <i>nome, X, Y, Z</i> (vírgula, ponto e vírgula, tab ou espaço). Cabeçalho é ignorado.</p>
+      <div id="gcpTable"></div>
+    </div>
+  </div>
 </section>
 
 <!-- Visualizador -->
 <div id="viewer" class="hidden">
-  <img id="viewerImg" alt="">
+  <div id="viewerStage"><img id="viewerImg" alt=""><div id="marks"></div></div>
+  <div id="markHint" class="hidden">Toque no centro do alvo</div>
+  <div id="markList"></div>
   <div class="viewer-bar">
     <span id="viewerInfo"></span>
+    <button id="markBtn" class="btn primary">📍 Marcar alvo</button>
     <button id="viewerDel" class="btn danger">Apagar</button>
     <button id="viewerClose" class="btn ghost">Fechar</button>
+  </div>
+</div>
+
+<!-- Lupa de marcação -->
+<div id="loupe" class="hidden">
+  <p class="loupe-tip">Toque na lupa para ajustar a cruz exatamente no centro do alvo.</p>
+  <canvas id="loupeCanvas" width="320" height="320"></canvas>
+  <div class="loupe-zoom"><button id="zoomOut" class="chip">−</button><span id="zoomVal">4×</span><button id="zoomIn" class="chip">+</button></div>
+  <label class="field">Ponto
+    <select id="gcpPick"></select>
+  </label>
+  <div class="loupe-bar">
+    <button id="loupeCancel" class="btn ghost">Cancelar</button>
+    <button id="loupeOk" class="btn primary">Salvar marcação</button>
   </div>
 </div>
 

@@ -619,8 +619,155 @@ async function openViewer(p) {
   viewerUrl = URL.createObjectURL(b.full); $('#viewerImg').src = viewerUrl;
   $('#viewerInfo').textContent = `#${p.seq} · est. ${p.station} · ${p.w}×${p.h} · dir ${fmt(p.heading)}° · incl ${fmt(p.pitch)}° · ${p.lat != null ? p.lat.toFixed(6) + ', ' + p.lon.toFixed(6) + ' ±' + p.acc.toFixed(1) + ' m' : 'sem GPS'}`;
   $('#viewer').classList.remove('hidden');
+  $('#viewerImg').onload = renderMarks; renderMarks();
 }
-$('#viewerClose').onclick = () => $('#viewer').classList.add('hidden');
+$('#viewerClose').onclick = () => { setMarking(false); $('#viewer').classList.add('hidden'); };
+window.addEventListener('resize', () => { if (!$('#viewer').classList.contains('hidden')) renderMarks(); });
+
+/* ---------------- Pontos de controle (GCP) ---------------- */
+const putPhotoMeta = (m) => tx('photos', 'readwrite', (t) => t.objectStore('photos').put(m));
+const gcps = () => (st.session.gcps = st.session.gcps || []);
+const saveSession = () => putSession(st.session);
+function imgRect(img) { // área exibida da imagem (object-fit: contain)
+  const W = img.clientWidth, H = img.clientHeight, w0 = img.naturalWidth || 1, h0 = img.naturalHeight || 1;
+  const k = Math.min(W / w0, H / h0); return { x: (W - w0 * k) / 2, y: (H - h0 * k) / 2, k };
+}
+function renderMarks() {
+  const img = $('#viewerImg'), box = $('#marks'), list = $('#markList'); box.innerHTML = ''; list.innerHTML = '';
+  if (!viewerPhoto || !img.naturalWidth) return;
+  const r = imgRect(img);
+  (viewerPhoto.marks || []).forEach((m, i) => {
+    const d = document.createElement('div'); d.className = 'mark'; d.dataset.name = m.gcp;
+    d.style.left = r.x + m.x * r.k + 'px'; d.style.top = r.y + m.y * r.k + 'px'; box.appendChild(d);
+    const c = document.createElement('button'); c.className = 'chip'; c.textContent = `${m.gcp} (${m.x.toFixed(0)}, ${m.y.toFixed(0)}) ✕`;
+    c.onclick = async () => { if (!confirm(`Remover a marcação de ${m.gcp} nesta foto?`)) return; viewerPhoto.marks.splice(i, 1); await putPhotoMeta(viewerPhoto); renderMarks(); };
+    list.appendChild(c);
+  });
+}
+let marking = false;
+function setMarking(on) { marking = on; $('#viewer').classList.toggle('marking', on); $('#markHint').classList.toggle('hidden', !on); $('#markBtn').textContent = on ? 'Cancelar' : '📍 Marcar alvo'; }
+$('#markBtn').onclick = () => setMarking(!marking);
+$('#viewerStage').addEventListener('click', (e) => {
+  if (!marking) return;
+  const img = $('#viewerImg'), r = imgRect(img), b = img.getBoundingClientRect();
+  const x = (e.clientX - b.left - r.x) / r.k, y = (e.clientY - b.top - r.y) / r.k;
+  if (x < 0 || y < 0 || x > img.naturalWidth || y > img.naturalHeight) return;
+  setMarking(false); openLoupe(x, y);
+});
+const loupe = { x: 0, y: 0, zoom: 4 };
+function openLoupe(x, y) {
+  Object.assign(loupe, { x, y });
+  const sel = $('#gcpPick'), names = gcps().map((g) => g.name);
+  const used = new Set((viewerPhoto.marks || []).map((m) => m.gcp));
+  const suggestion = names.find((n) => !used.has(n));
+  sel.innerHTML = names.map((n) => `<option value="${n}">${n}${used.has(n) ? ' (já marcado nesta foto)' : ''}</option>`).join('') + '<option value="__new">+ Novo ponto…</option>';
+  sel.value = localStorage.getItem('tf.lastGcp') && names.includes(localStorage.getItem('tf.lastGcp')) && !used.has(localStorage.getItem('tf.lastGcp')) ? localStorage.getItem('tf.lastGcp') : (suggestion || '__new');
+  $('#loupe').classList.remove('hidden'); drawLoupe();
+}
+function drawLoupe() {
+  const c = $('#loupeCanvas'), x = c.getContext('2d'), img = $('#viewerImg'), S = c.width, half = S / 2 / loupe.zoom;
+  x.imageSmoothingEnabled = loupe.zoom < 3; x.fillStyle = '#000'; x.fillRect(0, 0, S, S);
+  x.drawImage(img, loupe.x - half, loupe.y - half, half * 2, half * 2, 0, 0, S, S);
+  x.strokeStyle = '#ffb300'; x.lineWidth = 1.5;
+  x.beginPath(); x.moveTo(S / 2, 0); x.lineTo(S / 2, S / 2 - 8); x.moveTo(S / 2, S / 2 + 8); x.lineTo(S / 2, S);
+  x.moveTo(0, S / 2); x.lineTo(S / 2 - 8, S / 2); x.moveTo(S / 2 + 8, S / 2); x.lineTo(S, S / 2); x.stroke();
+  x.beginPath(); x.arc(S / 2, S / 2, 14, 0, 7); x.stroke();
+  $('#zoomVal').textContent = loupe.zoom + '×';
+}
+$('#loupeCanvas').addEventListener('click', (e) => {
+  const c = e.currentTarget, b = c.getBoundingClientRect(), sc = c.width / b.width;
+  const dx = ((e.clientX - b.left) * sc - c.width / 2) / loupe.zoom, dy = ((e.clientY - b.top) * sc - c.height / 2) / loupe.zoom;
+  const img = $('#viewerImg');
+  loupe.x = Math.min(img.naturalWidth, Math.max(0, loupe.x + dx)); loupe.y = Math.min(img.naturalHeight, Math.max(0, loupe.y + dy));
+  drawLoupe();
+});
+$('#zoomIn').onclick = () => { loupe.zoom = Math.min(16, loupe.zoom * 2); drawLoupe(); };
+$('#zoomOut').onclick = () => { loupe.zoom = Math.max(1, loupe.zoom / 2); drawLoupe(); };
+$('#loupeCancel').onclick = () => $('#loupe').classList.add('hidden');
+$('#loupeOk').onclick = async () => {
+  let name = $('#gcpPick').value;
+  if (name === '__new') {
+    name = (prompt('Nome do ponto de controle (ex.: P1, GCP03):', 'P' + (gcps().length + 1)) || '').trim().replace(/\s+/g, '_');
+    if (!name) return;
+    if (!gcps().some((g) => g.name === name)) { gcps().push({ name, x: null, y: null, z: null }); await saveSession(); }
+  }
+  viewerPhoto.marks = (viewerPhoto.marks || []).filter((m) => m.gcp !== name);
+  viewerPhoto.marks.push({ gcp: name, x: Math.round(loupe.x * 100) / 100, y: Math.round(loupe.y * 100) / 100 });
+  await putPhotoMeta(viewerPhoto); localStorage.setItem('tf.lastGcp', name);
+  $('#loupe').classList.add('hidden'); renderMarks();
+  const n = marksOf(name).length; toast(`${name} marcado (${n} foto${n === 1 ? '' : 's'}${n < 3 ? ', marque em pelo menos 3' : ''})`, 3000);
+};
+const marksOf = (name) => st.photos.flatMap((p) => (p.marks || []).filter((m) => m.gcp === name).map((m) => ({ p, m })));
+
+function renderGcpTable() {
+  $('#gcpProj').value = st.session.proj || 'EPSG:31983';
+  const t = $('#gcpTable'); t.innerHTML = '';
+  if (!gcps().length) { t.innerHTML = '<p class="hint">Nenhum ponto ainda. Importe as coordenadas do RTK ou marque um alvo numa foto (Fotos → abrir foto → 📍).</p>'; return; }
+  gcps().forEach((g, i) => {
+    const n = marksOf(g.name).length, row = document.createElement('div'); row.className = 'gcp-row';
+    const hasXYZ = [g.x, g.y, g.z].every((v) => v != null && v !== '');
+    row.innerHTML = `<input data-k="name" value="${g.name}" aria-label="Nome"><input data-k="x" inputmode="decimal" placeholder="X / Este" value="${g.x ?? ''}"><input data-k="y" inputmode="decimal" placeholder="Y / Norte" value="${g.y ?? ''}"><input data-k="z" inputmode="decimal" placeholder="Z" value="${g.z ?? ''}"><button class="del" title="Apagar ponto">🗑️</button>
+      <div class="cnt ${n >= 3 && hasXYZ ? 'ok' : 'bad'}">${n} foto${n === 1 ? '' : 's'} marcada${n === 1 ? '' : 's'}${n < 3 ? ' · mínimo 3' : ''}${hasXYZ ? '' : ' · sem coordenadas'}</div>`;
+    row.querySelectorAll('input').forEach((inp) => (inp.onchange = async () => {
+      const k = inp.dataset.k;
+      if (k === 'name') {
+        const nv = inp.value.trim().replace(/\s+/g, '_'); if (!nv) { inp.value = g.name; return; }
+        for (const { p, m } of marksOf(g.name)) { m.gcp = nv; await putPhotoMeta(p); }
+        g.name = nv;
+      } else { const v = inp.value.trim().replace(',', '.'); g[k] = v === '' ? null : parseFloat(v); }
+      await saveSession(); renderGcpTable();
+    }));
+    row.querySelector('.del').onclick = async () => {
+      if (!confirm(`Apagar o ponto ${g.name}${n ? ` e suas ${n} marcações` : ''}?`)) return;
+      for (const { p } of marksOf(g.name)) { p.marks = p.marks.filter((m) => m.gcp !== g.name); await putPhotoMeta(p); }
+      gcps().splice(i, 1); await saveSession(); renderGcpTable();
+    };
+    t.appendChild(row);
+  });
+}
+$('#gcpProj').onchange = async (e) => { st.session.proj = e.target.value.trim() || 'EPSG:31983'; await saveSession(); };
+$('#gcpAdd').onclick = async () => {
+  const name = (prompt('Nome do ponto:', 'P' + (gcps().length + 1)) || '').trim().replace(/\s+/g, '_'); if (!name) return;
+  if (gcps().some((g) => g.name === name)) return toast('Já existe um ponto com esse nome');
+  gcps().push({ name, x: null, y: null, z: null }); await saveSession(); renderGcpTable();
+};
+$('#gcpImport').onclick = () => $('#gcpFile').click();
+$('#gcpFile').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return; const txt = await f.text(); e.target.value = '';
+  let added = 0, updated = 0;
+  for (const line of txt.split(/\r?\n/)) {
+    const raw = line.trim(); if (!raw || raw.startsWith('#')) continue;
+    if (/^(EPSG:|WGS84 UTM|\+proj)/i.test(raw)) { st.session.proj = raw; continue; }
+    let parts = (/[;\t]/.test(raw) ? raw.split(/[;\t]/) : raw.split(/[,\s]+/)).map((v) => v.trim()).filter(Boolean);
+    if (parts.length < 3) continue;
+    const num = (v) => parseFloat(String(v).replace(',', '.'));
+    let name, x, y, z;
+    if (isNaN(num(parts[0]))) { name = parts[0]; x = num(parts[1]); y = num(parts[2]); z = parts[3] != null ? num(parts[3]) : 0; }
+    else if (parts.length >= 4 && isNaN(num(parts[parts.length - 1]))) { name = parts[parts.length - 1]; x = num(parts[0]); y = num(parts[1]); z = num(parts[2]); }
+    else { name = 'P' + (gcps().length + 1); x = num(parts[0]); y = num(parts[1]); z = parts[2] != null ? num(parts[2]) : 0; }
+    if ([x, y].some(isNaN)) continue; // cabeçalho
+    if (isNaN(z)) z = 0;
+    const ex = gcps().find((g) => g.name === name);
+    if (ex) { Object.assign(ex, { x, y, z }); updated++; } else { gcps().push({ name, x, y, z }); added++; }
+  }
+  await saveSession(); renderGcpTable(); toast(`${added} pontos importados, ${updated} atualizados`, 3000);
+};
+function gcpListTxt() {
+  const lines = [];
+  for (const g of gcps()) {
+    if ([g.x, g.y].some((v) => v == null || isNaN(v))) continue;
+    for (const { p, m } of marksOf(g.name)) lines.push([g.x, g.y, g.z ?? 0, m.x.toFixed(2), m.y.toFixed(2), fileName(p), g.name].join(' '));
+  }
+  return lines.length ? [st.session.proj || 'EPSG:31983', ...lines].join('\n') + '\n' : null;
+}
+function marksCsv() {
+  const rows = st.photos.flatMap((p) => (p.marks || []).map((m) => [m.gcp, fileName(p), m.x.toFixed(2), m.y.toFixed(2)].join(',')));
+  return rows.length ? ['ponto,imagem,pixel_x,pixel_y', ...rows].join('\n') + '\n' : null;
+}
+$('#gcpExport').onclick = () => {
+  const t = gcpListTxt(); if (!t) return toast('Falta marcar alvos em fotos e/ou informar as coordenadas X, Y dos pontos', 3500);
+  download(new Blob([t], { type: 'text/plain' }), 'gcp_list.txt');
+};
 $('#viewerDel').onclick = async () => {
   if (!viewerPhoto || !confirm(`Apagar a foto #${viewerPhoto.seq}?`)) return;
   await deletePhoto(viewerPhoto.id); st.photos = st.photos.filter((p) => p.id !== viewerPhoto.id);
@@ -666,6 +813,19 @@ function geoRows() {
 function geoTxt() {
   return ['EPSG:4326', ...geoRows().map((r) => [fileName(r.p), r.lon.toFixed(8), r.lat.toFixed(8), (+r.alt).toFixed(3), 0, 0, 0, r.hacc.toFixed(2), r.vacc.toFixed(2), r.estimated ? 'sem_gps_estimado' : `est${r.p.station}`].join(' '))].join('\n') + '\n';
 }
+function gcpReadme() {
+  if (!gcps().length) return '';
+  const st_ = gcps().map((g) => `    ${g.name}: ${marksOf(g.name).length} foto(s)${g.x == null ? ' · SEM COORDENADAS (fora do gcp_list.txt)' : ''}`).join('\n');
+  return `
+PONTOS DE CONTROLE MARCADOS NO TOPOFOTO (${st.session.proj || 'EPSG:31983'})
+${st_}
+  - gcp_list.txt já traz os pixels marcados nas fotos de chão. Quando há gcp_list.txt, o ODM georreferencia pelos
+    pontos e ignora o GPS das fotos (use --use-exif ou --force-gps só se quiser combinar).
+  - Para amarrar o drone, marque os MESMOS pontos também nas fotos do drone: abra este gcp_list.txt no GCP Editor Pro
+    ou no GCP Interface do WebODM, carregue as fotos do drone e acrescente as marcações (mesmo nome de ponto).
+  - gcp_marcacoes.csv lista todas as marcações, inclusive de pontos ainda sem coordenadas.
+`;
+}
 function odmReadme() {
   const n = st.photos.length, noFix = st.photos.filter((p) => p.lat == null).length;
   const lenses = [...new Set(st.photos.map((p) => (p.lens && p.lens.name) || `${p.focal} mm`))].join(', ');
@@ -707,7 +867,7 @@ PRECISÃO
     drone e de chão. Formato: 1ª linha a projeção (ex.: EPSG:31983), depois
     geo_x geo_y geo_z im_x im_y nome_imagem nome_ponto  (mín. 5 pontos, cada um em 3+ fotos).
     A marcação dos pixels pode ser feita no GCP Interface do WebODM ou no GCP Editor Pro.
-`;
+${gcpReadme()}`;
 }
 $('#geoBtn').onclick = () => download(new Blob([geoTxt()], { type: 'text/plain' }), 'geo.txt');
 $('#csvBtn').onclick = () => download(new Blob([csv()], { type: 'text/csv' }), `${safeName(st.session.name)}_posicoes.csv`);
@@ -725,6 +885,9 @@ $('#exportBtn').onclick = async () => {
       if (k === 0) {
         zip.file('geo.txt', geoTxt());
         zip.file('LEIA-ME_ODM.txt', odmReadme());
+        const gl = gcpListTxt(), mc = marksCsv();
+        if (gl) zip.file('gcp_list.txt', gl);
+        if (mc) zip.file('gcp_marcacoes.csv', mc);
         zip.file('posicoes.csv', csv());
         zip.file('metadados.json', JSON.stringify({ levantamento: st.session.name, exportado: new Date().toISOString(), convencoes: { heading_deg: 'azimute magnético da câmera (0=N, horário)', tilt_deg: '0=horizonte, positivo para cima', roll_deg: 'giro em torno do eixo da câmera' }, fotos: st.photos }, null, 1));
       }
@@ -748,6 +911,7 @@ function activateTab(name) {
   if (name === 'map') renderMap();
   if (name === 'sphere') { fillStationSel(); setTimeout(drawSphere, 30); }
   if (name === 'list') renderGallery();
+  if (name === 'gcp') renderGcpTable();
 }
 $$('.tab').forEach((t) => (t.onclick = () => activateTab(t.dataset.tab)));
 window.addEventListener('resize', () => { if ($('#tab-sphere').classList.contains('active')) drawSphere(); });
