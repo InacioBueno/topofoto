@@ -167,3 +167,5 @@ input[type=range]{width:100%;accent-color:var(--accent);min-height:36px}
   #opacity{writing-mode:horizontal-tb;direction:ltr;width:110px;height:36px}
   #toast{bottom:1.5rem}
 }
+
+.danger-text{color:var(--bad);border-color:rgba(255,77,79,.4);margin-top:1.5rem}

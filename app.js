@@ -163,6 +163,27 @@ async function updateExportStatus() {
   else { el.textContent = ps.length === 1 ? `✓ 1 foto, já exportada${last}` : `✓ ${ps.length} fotos, todas exportadas${last}`; el.className = 'export-status'; }
 }
 $('#sessionSelect').onchange = updateExportStatus;
+async function deleteSession(id) {
+  const ps = await sessionPhotos(id);
+  await tx(['sessions', 'photos', 'blobs'], 'readwrite', (t) => {
+    for (const p of ps) { t.objectStore('photos').delete(p.id); t.objectStore('blobs').delete(p.id); }
+    t.objectStore('sessions').delete(id);
+  });
+}
+$('#deleteSessionBtn').onclick = async () => {
+  const sel = $('#sessionSelect'), id = sel.value; if (!id) return;
+  const name = sel.options[sel.selectedIndex].textContent;
+  const ps = await sessionPhotos(id), pend = ps.filter((p) => !p.exported).length;
+  let msg = `Apagar o levantamento "${name}"?\n\n${ps.length} foto(s) e todos os pontos e marcações dele serão apagados deste celular. Não dá para desfazer.`;
+  if (pend) msg += `\n\n⚠ ATENÇÃO: ${pend} foto(s) ainda NÃO foram exportadas e serão perdidas.`;
+  if (!confirm(msg)) return;
+  if (pend && !confirm(`Confirma mesmo? ${pend} foto(s) não exportada(s) serão perdidas.`)) return;
+  await deleteSession(id);
+  if (localStorage.getItem('tf.session') === id) localStorage.removeItem('tf.session');
+  if (st.session && st.session.id === id) { st.session = null; st.photos = []; }
+  await loadSessions();
+  toast(`Levantamento "${name}" apagado`);
+};
 $('#startExportBtn').onclick = async () => {
   await openSession($('#sessionSelect').value);
   show('coverage'); fillStationSel(); activateTab('list');
