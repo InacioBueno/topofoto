@@ -58,6 +58,7 @@
   <div id="controls">
     <button id="toCoverage" class="round" title="Cobertura">🗺️</button>
     <div class="ctrl-mid">
+      <button id="lensBtn" class="chip" title="Trocar câmera/lente">1x</button>
       <button id="stationBtn" class="chip" title="Nova estação">Estação 1</button>
       <button id="shutter" aria-label="Fotografar"><span></span></button>
       <button id="autoBtn" class="chip" title="Disparo automático por giro">Auto: off</button>
@@ -84,10 +85,27 @@
       <input id="overlap" type="range" min="40" max="90" step="5" value="70">
     </label>
     <p class="hint">Fotogrametria terrestre costuma pedir 70–80% entre fotos vizinhas. A foto anterior aparece deslocada para mostrar onde a nova deve começar.</p>
-    <label class="field">Focal equivalente 35 mm (lente principal): <b id="focalVal">26 mm</b>
-      <input id="focal" type="range" min="13" max="77" step="1" value="26">
+    <label class="field">Aparelho
+      <select id="profileSel">
+        <option value="auto">Detectar automaticamente</option>
+        <option value="s23u">Samsung Galaxy S23 Ultra</option>
+        <option value="generic">Outro (focal manual)</option>
+      </select>
     </label>
-    <p class="hint">A maioria dos celulares usa 24–28 mm na lente principal. Isso define o campo de visão usado no guia de giro e no mapa de cobertura.</p>
+    <p id="profileInfo" class="hint"></p>
+    <div id="lensWrap">
+      <label class="field">Lente da câmera em uso
+        <select id="lensSel"></select>
+      </label>
+      <p class="hint">O botão de lente na câmera alterna entre as câmeras traseiras que o Chrome libera. Confira aqui qual lente é cada uma (compare o enquadramento com o app de câmera da Samsung) e o app lembra. Para fotogrametria use a <b>Principal 1x</b>; a ultra-angular ajuda em corredores apertados, mas processe em um grupo de calibração separado.</p>
+    </div>
+    <div id="focalWrap">
+      <label class="field">Focal equivalente 35 mm: <b id="focalVal">26 mm</b>
+        <input id="focal" type="range" min="13" max="77" step="1" value="26">
+      </label>
+      <p class="hint">Define o campo de visão usado no guia de giro e no mapa de cobertura.</p>
+    </div>
+    <p id="lensInfo" class="hint"></p>
     <label class="field">Qualidade JPEG: <b id="qVal">92</b>
       <input id="quality" type="range" min="70" max="100" step="1" value="92">
     </label>

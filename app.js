@@ -6,9 +6,40 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 
 /* ---------------- Configurações ---------------- */
-const DEFAULTS = { overlap: 70, focal: 26, quality: 92, grid: true, hires: true, vibrate: true, opacity: 40, dir: 'right', base: 'sat' };
+const DEFAULTS = { profile: 'auto', lensMap: {}, deviceId: null, overlap: 70, focal: 26, quality: 92, grid: true, hires: true, vibrate: true, opacity: 40, dir: 'right', base: 'sat' };
 const cfg = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('tf.cfg') || '{}'));
 const saveCfg = () => localStorage.setItem('tf.cfg', JSON.stringify(cfg));
+
+/* ---------------- Perfis de aparelho ----------------
+   Focais reais (mm) e equivalentes 35 mm conforme EXIF de fotos do Galaxy S23 Ultra. */
+const PROFILES = {
+  s23u: {
+    name: 'Samsung Galaxy S23 Ultra', make: 'samsung', model: 'SM-S918B',
+    lenses: {
+      main: { name: 'Principal 1x (200 MP, 23 mm)', short: '1x', f35: 23, f: 6.3, fn: 1.7 },
+      uw:   { name: 'Ultra-angular 0,6x (12 MP, 13 mm)', short: '0,6x', f35: 13, f: 2.2, fn: 2.2 },
+      t3:   { name: 'Tele 3x (10 MP, 69 mm)', short: '3x', f35: 69, f: 7.9, fn: 2.4 },
+      t10:  { name: 'Tele 10x (10 MP, 230 mm)', short: '10x', f35: 230, f: 27.2, fn: 4.9 },
+    },
+  },
+};
+const devModel = { make: null, model: null };
+async function detectModel() {
+  try { if (navigator.userAgentData?.getHighEntropyValues) { const v = await navigator.userAgentData.getHighEntropyValues(['model']); devModel.model = v.model || null; } } catch (e) {}
+  if (!devModel.model) { const m = navigator.userAgent.match(/;\s*(SM-[A-Z0-9]+)/); if (m) devModel.model = m[1]; }
+}
+function activeProfile() {
+  if (cfg.profile === 's23u') return PROFILES.s23u;
+  if (cfg.profile === 'auto' && devModel.model && /^SM-S918/.test(devModel.model)) return PROFILES.s23u;
+  return null;
+}
+function currentLens() { // lente atribuída à câmera em uso
+  const prof = activeProfile();
+  if (!prof) return { key: 'custom', name: 'Personalizada', short: cfg.focal + 'mm', f35: cfg.focal, f: null, fn: null };
+  const key = cfg.lensMap[cfg.deviceId || 'default'] || 'main';
+  return Object.assign({ key }, prof.lenses[key] || prof.lenses.main);
+}
+const curF35 = () => currentLens().f35;
 
 /* ---------------- Estado ---------------- */
 const st = {
@@ -75,11 +106,11 @@ function haversine(a, b) {
   const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * D2R) * Math.cos(b.lat * D2R) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(s));
 }
-function fovs(focal) { // campo de visão do lado maior e menor (sensor 4:3 equivalente a 36 mm)
-  return { long: 2 * Math.atan(18 / focal) * R2D, short: 2 * Math.atan(13.5 / focal) * R2D };
+function fovs(focal) { // campo de visão do lado maior e menor (sensor 4:3 com a diagonal do 35 mm, 43,27 mm)
+  return { long: 2 * Math.atan(17.31 / focal) * R2D, short: 2 * Math.atan(12.98 / focal) * R2D };
 }
 function photoFov(p) { // horizontal/vertical da foto
-  const f = fovs(p.focal || cfg.focal);
+  const f = fovs(p.focal || curF35());
   return p.landscape ? { h: f.long, v: f.short } : { h: f.short, v: f.long };
 }
 const pad = (n, l = 2) => String(n).padStart(l, '0');
@@ -126,8 +157,10 @@ async function openSession(id) {
 /* ---------------- Câmera ---------------- */
 async function startCamera() {
   stopCamera();
-  const constraints = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 4032 }, height: { ideal: 3024 }, aspectRatio: { ideal: 4 / 3 } } };
-  const stream = await navigator.mediaDevices.getUserMedia(constraints);
+  const constraints = { audio: false, video: { ...(cfg.deviceId ? { deviceId: { exact: cfg.deviceId } } : { facingMode: { ideal: 'environment' } }), width: { ideal: 4032 }, height: { ideal: 3024 }, aspectRatio: { ideal: 4 / 3 } } };
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia(constraints); }
+  catch (e) { if (!cfg.deviceId) throw e; cfg.deviceId = null; saveCfg(); return startCamera(); }
   st.stream = stream; st.track = stream.getVideoTracks()[0];
   const v = $('#video'); v.srcObject = stream; await v.play().catch(() => {});
   st.imageCapture = ('ImageCapture' in window) ? new ImageCapture(st.track) : null;
@@ -136,7 +169,13 @@ async function startCamera() {
     if (caps.zoom) await st.track.applyConstraints({ advanced: [{ zoom: Math.max(caps.zoom.min, 1) }] });
   } catch (e) {}
   const s = st.track.getSettings();
-  $('#camInfo').textContent = `Câmera: ${s.width}×${s.height} na prévia` + (st.imageCapture ? ' · foto em resolução máxima disponível' : ' · foto na resolução da prévia');
+  if (!cfg.deviceId && s.deviceId) { cfg.deviceId = s.deviceId; saveCfg(); }
+  st.photoMax = null;
+  if (st.imageCapture?.getPhotoCapabilities) {
+    try { const pc = await st.imageCapture.getPhotoCapabilities(); if (pc.imageWidth?.max) st.photoMax = { w: pc.imageWidth.max, h: pc.imageHeight.max }; } catch (e) {}
+  }
+  await listBackCameras(); updateLensUI();
+  $('#camInfo').textContent = `Câmera: ${s.width}×${s.height} na prévia` + (st.photoMax ? ` · foto até ${st.photoMax.w}×${st.photoMax.h} (${(st.photoMax.w * st.photoMax.h / 1e6).toFixed(0)} MP)` : st.imageCapture ? ' · foto em resolução máxima disponível' : ' · foto na resolução da prévia');
   v.onloadedmetadata = layout; setTimeout(layout, 300);
   st.track.onended = () => { if (document.visibilityState === 'visible' && $('#cam').classList.contains('active')) startCamera().catch(() => {}); };
 }
@@ -154,6 +193,42 @@ function layout() {
   applyGhostShift();
 }
 window.addEventListener('resize', () => setTimeout(layout, 150));
+
+/* ---------------- Lentes ---------------- */
+st.backCams = [];
+async function listBackCameras() {
+  try {
+    const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    const back = all.filter((d) => !/front|frontal|user|selfie/i.test(d.label));
+    st.backCams = back.length ? back : all;
+  } catch (e) { st.backCams = []; }
+}
+function updateLensUI() {
+  const lens = currentLens(), prof = activeProfile();
+  $('#lensBtn').textContent = lens.short;
+  const sel = $('#lensSel'), wrap = $('#lensWrap');
+  wrap.style.display = prof ? '' : 'none';
+  $('#focalWrap').style.display = prof ? 'none' : '';
+  if (prof) {
+    sel.innerHTML = Object.entries(prof.lenses).map(([k, l]) => `<option value="${k}">${l.name}</option>`).join('');
+    sel.value = lens.key;
+  }
+  const idx = st.backCams.findIndex((d) => d.deviceId === cfg.deviceId);
+  const cam = st.backCams[idx];
+  $('#lensInfo').textContent = `Câmera em uso: ${cam ? (cam.label || 'câmera ' + (idx + 1)) : 'padrão'} (${idx + 1 || 1} de ${st.backCams.length || 1} traseiras que o navegador libera). ` +
+    (prof ? `Campo de visão ≈ ${fovs(lens.f35).long.toFixed(0)}° no lado maior.` : '');
+  $('#profileSel').value = cfg.profile;
+  $('#profileInfo').textContent = `Aparelho detectado: ${devModel.model || 'desconhecido'}${activeProfile() ? ' · perfil ' + activeProfile().name : ''}`;
+}
+$('#lensBtn').onclick = async () => {
+  if (st.backCams.length < 2) { toast('O navegador só libera uma câmera traseira neste aparelho. Ajuste a lente em ⚙️ se precisar.', 3500); return; }
+  const i = st.backCams.findIndex((d) => d.deviceId === cfg.deviceId);
+  cfg.deviceId = st.backCams[(i + 1) % st.backCams.length].deviceId; saveCfg();
+  await startCamera();
+  toast(`Câmera ${st.backCams.findIndex((d) => d.deviceId === cfg.deviceId) + 1}/${st.backCams.length}: ${currentLens().name}. Se a lente estiver errada, corrija em ⚙️.`, 4000);
+};
+$('#lensSel').onchange = (e) => { cfg.lensMap[cfg.deviceId || 'default'] = e.target.value; saveCfg(); updateLensUI(); updateGuide(); };
+$('#profileSel').onchange = (e) => { cfg.profile = e.target.value; saveCfg(); updateLensUI(); updateGuide(); };
 
 /* ---------------- Fantasma (foto anterior) ---------------- */
 function setGhost(blob) {
@@ -244,7 +319,7 @@ $('#calibBtn').onclick = startSensors;
 /* ---------------- Guia de sobreposição ---------------- */
 function currentFov() {
   const v = $('#video'); const landscape = (v.videoWidth || 4) >= (v.videoHeight || 3);
-  const f = fovs(cfg.focal); return landscape ? { h: f.long, v: f.short, landscape } : { h: f.short, v: f.long, landscape };
+  const f = fovs(curF35()); return landscape ? { h: f.long, v: f.short, landscape } : { h: f.short, v: f.long, landscape };
 }
 function guideState() {
   const last = st.photos.filter((p) => p.station === st.session.station).slice(-1)[0] || st.photos[st.photos.length - 1];
@@ -300,15 +375,19 @@ function buildExif(base, meta) {
   ex['0th'] = ex['0th'] || {}; ex.Exif = ex.Exif || {}; ex.GPS = {};
   const I = piexif.ImageIFD, E = piexif.ExifIFD, G = piexif.GPSIFD;
   const d = new Date(meta.t);
-  if (!ex['0th'][I.Make]) ex['0th'][I.Make] = 'Topofoto';
-  if (!ex['0th'][I.Model]) ex['0th'][I.Model] = 'Smartphone';
+  const prof = activeProfile(), lens = meta.lens || {};
+  ex['0th'][I.Make] = ex['0th'][I.Make] || (prof ? prof.make : 'Topofoto');
+  ex['0th'][I.Model] = ex['0th'][I.Model] || devModel.model || (prof ? prof.model : 'Smartphone');
   ex['0th'][I.Software] = 'Topofoto PWA';
   ex['0th'][I.DateTime] = exifDate(d);
   ex['0th'][I.ImageDescription] = `Topofoto #${meta.seq} est.${meta.station} dir=${fmt(meta.heading)} incl=${fmt(meta.pitch)} rol=${fmt(meta.roll)}`;
   ex.Exif[E.DateTimeOriginal] = exifDate(d);
   ex.Exif[E.DateTimeDigitized] = exifDate(d);
   ex.Exif[E.FocalLengthIn35mmFilm] = Math.round(meta.focal);
-  const comment = JSON.stringify({ app: 'topofoto', seq: meta.seq, station: meta.station, heading: r2(meta.heading), pitch: r2(meta.pitch), roll: r2(meta.roll), acc: r2(meta.acc), session: st.session.name });
+  if (lens.f) ex.Exif[E.FocalLength] = [Math.round(lens.f * 100), 100];
+  if (lens.fn) ex.Exif[E.FNumber] = [Math.round(lens.fn * 10), 10];
+  if (prof && lens.name) { ex.Exif[E.LensMake] = prof.make; ex.Exif[E.LensModel] = `${prof.name} ${lens.name}`; }
+  const comment = JSON.stringify({ app: 'topofoto', seq: meta.seq, station: meta.station, lens: lens.short || null, heading: r2(meta.heading), pitch: r2(meta.pitch), roll: r2(meta.roll), acc: r2(meta.acc), session: st.session.name });
   ex.Exif[E.UserComment] = 'ASCII\0\0\0' + comment;
   if (meta.lat != null) {
     ex.GPS[G.GPSVersionID] = [2, 3, 0, 0];
@@ -339,7 +418,7 @@ async function capture() {
       station: st.session.station, t: Date.now(),
       lat: st.geo?.lat ?? null, lon: st.geo?.lon ?? null, alt: st.geo?.alt ?? null, acc: st.geo?.acc ?? null, altAcc: st.geo?.altAcc ?? null, geoT: st.geo?.t ?? null,
       heading: st.ori.heading, pitch: st.ori.pitch, roll: st.ori.roll, orisrc: st.ori.src,
-      focal: cfg.focal, landscape: f.landscape, dir: cfg.dir,
+      focal: curF35(), lens: currentLens(), landscape: f.landscape, dir: cfg.dir,
     };
     // prévia (também vira o fantasma) — sempre do quadro da prévia, alinha exatamente com o vídeo
     const vw = v.videoWidth, vh = v.videoHeight, ps = Math.min(1, 1280 / Math.max(vw, vh));
@@ -350,8 +429,9 @@ async function capture() {
     const preview = await canvasBlob(pc, 0.75);
 
     let full = null;
-    if (cfg.hires && st.imageCapture) {
-      try { full = await st.imageCapture.takePhoto(); } catch (e) { console.warn('takePhoto falhou', e); }
+    const photoBetter = !st.photoMax || st.photoMax.w * st.photoMax.h > vw * vh; // só usa takePhoto se render mais pixels que a prévia
+    if (cfg.hires && st.imageCapture && photoBetter) {
+      try { full = await st.imageCapture.takePhoto(st.photoMax ? { imageWidth: st.photoMax.w, imageHeight: st.photoMax.h } : undefined); } catch (e) { console.warn('takePhoto falhou', e); }
     }
     if (full && full.type !== 'image/jpeg') { // alguns aparelhos devolvem PNG: converte para JPEG
       try {
@@ -546,12 +626,12 @@ $('#viewerDel').onclick = async () => {
 };
 
 /* ---------------- Exportação ---------------- */
-function fileName(p) { return `${safeName(st.session.name)}_${pad(p.seq, 4)}.jpg`; }
+function fileName(p) { const l = p.lens && p.lens.key && p.lens.key !== 'custom' ? '_' + p.lens.key : ''; return `${safeName(st.session.name)}_${pad(p.seq, 4)}${l}.jpg`; }
 function csv() {
-  const head = 'label,latitude,longitude,altitude_m,h_acc_m,v_acc_m,heading_deg,tilt_deg,roll_deg,station,seq,datetime_utc,focal35_mm,width,height,orientation_src';
+  const head = 'label,latitude,longitude,altitude_m,h_acc_m,v_acc_m,heading_deg,tilt_deg,roll_deg,station,seq,datetime_utc,focal35_mm,lens,width,height,orientation_src';
   const rows = st.photos.map((p) => [fileName(p), p.lat ?? '', p.lon ?? '', p.alt ?? '', p.acc != null ? p.acc.toFixed(2) : '', p.altAcc != null ? p.altAcc.toFixed(2) : '',
     p.heading != null ? p.heading.toFixed(2) : '', p.pitch != null ? p.pitch.toFixed(2) : '', p.roll != null ? p.roll.toFixed(2) : '',
-    p.station, p.seq, new Date(p.t).toISOString(), p.focal, p.w || '', p.h || '', `"${p.orisrc || ''}"`].join(','));
+    p.station, p.seq, new Date(p.t).toISOString(), p.focal, p.lens ? p.lens.key : '', p.w || '', p.h || '', `"${p.orisrc || ''}"`].join(','));
   return [head, ...rows].join('\n');
 }
 function download(blob, name) {
@@ -605,6 +685,7 @@ function bindRange(id, key, label, suffix) {
 }
 bindRange('overlap', 'overlap', 'ovVal', '%');
 bindRange('focal', 'focal', 'focalVal', ' mm');
+$('#focal').addEventListener('input', updateLensUI);
 bindRange('quality', 'quality', 'qVal', '');
 for (const [id, key] of [['gridChk', 'grid'], ['hiresChk', 'hires'], ['beepChk', 'vibrate']]) {
   const el = $('#' + id); el.checked = cfg[key]; el.onchange = () => { cfg[key] = el.checked; saveCfg(); layout(); };
@@ -636,5 +717,6 @@ $('#startBtn').onclick = async () => {
   }
 };
 
+detectModel().then(updateLensUI);
 loadSessions().catch((e) => ($('#startErr').textContent = 'Erro no armazenamento local: ' + e.message));
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
