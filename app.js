@@ -35,7 +35,7 @@ function activeProfile() {
 }
 function currentLens() { // lente atribuída à câmera em uso
   const prof = activeProfile();
-  if (!prof) return { key: 'custom', name: 'Personalizada', short: cfg.focal + 'mm', f35: cfg.focal, f: null, fn: null };
+  if (!prof) return { key: 'custom', name: 'Personalizada', short: cfg.focal + ' mm', f35: cfg.focal, f: null, fn: null };
   const key = cfg.lensMap[cfg.deviceId || 'default'] || 'main';
   return Object.assign({ key }, prof.lenses[key] || prof.lenses.main);
 }
@@ -94,9 +94,13 @@ async function deletePhoto(id) {
 }
 
 /* ---------------- Utilidades ---------------- */
-function toast(msg, ms = 2200) {
-  const el = $('#toast'); el.textContent = msg; el.classList.add('show');
-  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove('show'), ms);
+function toast(msg, ms = 2200, action) {
+  const el = $('#toast'), btn = $('#toastAct');
+  $('#toastMsg').textContent = msg;
+  if (action) { btn.textContent = action.label; btn.classList.remove('hidden'); btn.onclick = () => { el.classList.remove('show'); action.fn(); }; }
+  else { btn.classList.add('hidden'); btn.onclick = null; }
+  el.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove('show'), action ? Math.max(ms, 5000) : ms);
 }
 function show(id) { $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); }
 const norm360 = (a) => ((a % 360) + 360) % 360;
@@ -134,13 +138,34 @@ async function loadSessions(selectId) {
   for (const s of list) { const o = document.createElement('option'); o.value = s.id; o.textContent = s.name; sel.appendChild(o); }
   sel.value = selectId || localStorage.getItem('tf.session') || list[0].id;
   if (!sel.value) sel.value = list[0].id;
+  updateExportStatus();
   return list;
 }
-$('#newSessionBtn').onclick = async () => {
-  const name = prompt('Nome do levantamento (ex.: Casa Rua X – interno):', 'Levantamento ' + new Date().toLocaleDateString('pt-BR'));
-  if (!name) return;
-  const s = { id: uid(), name: name.trim(), created: Date.now(), station: 1 };
-  await putSession(s); await loadSessions(s.id);
+$('#newSessionBtn').onclick = () => {
+  $('#newSessionForm').classList.remove('hidden');
+  const inp = $('#newSessionName'); inp.value = 'Levantamento ' + new Date().toLocaleDateString('pt-BR'); inp.focus(); inp.select();
+};
+$('#newSessionCancel').onclick = () => $('#newSessionForm').classList.add('hidden');
+$('#newSessionName').onkeydown = (e) => { if (e.key === 'Enter') $('#newSessionOk').click(); };
+$('#newSessionOk').onclick = async () => {
+  const name = $('#newSessionName').value.trim(); if (!name) return $('#newSessionName').focus();
+  const s = { id: uid(), name, created: Date.now(), station: 1 };
+  await putSession(s); await loadSessions(s.id); $('#newSessionForm').classList.add('hidden'); toast('Levantamento criado');
+};
+async function updateExportStatus() {
+  const id = $('#sessionSelect').value; if (!id) return;
+  const ps = await sessionPhotos(id), pend = ps.filter((p) => !p.exported).length;
+  const sess = (await allSessions()).find((x) => x.id === id);
+  const el = $('#exportStatus');
+  const last = sess && sess.lastExport ? ` · última exportação ${new Date(sess.lastExport).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : '';
+  if (!ps.length) { el.textContent = 'Nenhuma foto ainda.'; el.className = 'export-status'; }
+  else if (pend) { el.textContent = `⚠ ${pend} de ${ps.length} foto${ps.length === 1 ? '' : 's'} ainda não exportada${pend === 1 ? '' : 's'}${last}`; el.className = 'export-status warn'; }
+  else { el.textContent = ps.length === 1 ? `✓ 1 foto, já exportada${last}` : `✓ ${ps.length} fotos, todas exportadas${last}`; el.className = 'export-status'; }
+}
+$('#sessionSelect').onchange = updateExportStatus;
+$('#startExportBtn').onclick = async () => {
+  await openSession($('#sessionSelect').value);
+  show('coverage'); fillStationSel(); activateTab('list');
 };
 
 async function openSession(id) {
@@ -225,8 +250,19 @@ $('#lensBtn').onclick = async () => {
   const i = st.backCams.findIndex((d) => d.deviceId === cfg.deviceId);
   cfg.deviceId = st.backCams[(i + 1) % st.backCams.length].deviceId; saveCfg();
   await startCamera();
-  toast(`Câmera ${st.backCams.findIndex((d) => d.deviceId === cfg.deviceId) + 1}/${st.backCams.length}: ${currentLens().name}. Se a lente estiver errada, corrija em ⚙️.`, 4000);
+  if (activeProfile() && !cfg.lensMap[cfg.deviceId]) askLens();
+  else toast(`Câmera ${st.backCams.findIndex((d) => d.deviceId === cfg.deviceId) + 1}/${st.backCams.length}: ${currentLens().name}`, 3000);
 };
+function askLens() {
+  const prof = activeProfile(); if (!prof) return;
+  $('#lensAskBtns').innerHTML = '';
+  for (const [k, l] of Object.entries(prof.lenses)) {
+    const b = document.createElement('button'); b.className = 'btn' + (k === 'main' ? ' primary' : ''); b.textContent = `${l.short} · ${l.f35} mm`;
+    b.onclick = () => { cfg.lensMap[cfg.deviceId || 'default'] = k; saveCfg(); $('#lensAsk').classList.add('hidden'); updateLensUI(); updateGuide(); toast(`Lente ${l.short} registrada para esta câmera`); };
+    $('#lensAskBtns').appendChild(b);
+  }
+  $('#lensAsk').classList.remove('hidden');
+}
 $('#lensSel').onchange = (e) => { cfg.lensMap[cfg.deviceId || 'default'] = e.target.value; saveCfg(); updateLensUI(); updateGuide(); };
 $('#profileSel').onchange = (e) => { cfg.profile = e.target.value; saveCfg(); updateLensUI(); updateGuide(); };
 
@@ -246,6 +282,7 @@ function applyGhostShift() {
   g.style.transform = `translate(${tx}px,${ty}px)`;
   g.style.opacity = cfg.opacity / 100;
   $$('.dirBtn').forEach((b) => b.classList.toggle('on', b.dataset.dir === cfg.dir));
+  $('#dirLabel').textContent = { left: 'esquerda', right: 'direita', up: 'cima', down: 'baixo', none: 'parado' }[cfg.dir];
 }
 $$('.dirBtn').forEach((b) => (b.onclick = () => { cfg.dir = b.dataset.dir; saveCfg(); applyGhostShift(); updateGuide(); }));
 $('#opacity').value = cfg.opacity;
@@ -336,8 +373,16 @@ function guideState() {
 }
 function updateGuide() {
   if (!st.session) return;
-  const g = guideState();
-  if (!g) { $('#gTurn').textContent = '—'; $('#gTilt').textContent = '—'; $('#gMove').textContent = '—'; $('#gTurnTarget').textContent = ''; $('#gBar').style.width = '0'; return; }
+  const g = guideState(), msg = $('#guideMsg');
+  if (!g) {
+    $('#guideData').classList.add('hidden'); msg.classList.remove('hidden');
+    if (st.ori.heading == null) {
+      msg.textContent = 'Sem sensores de movimento: toque aqui para ativar o guia de giro.'; msg.classList.add('action');
+      msg.onclick = async () => { await startSensors(); toast(st.ori.heading == null ? 'O aparelho não enviou dados de orientação. Veja ⚙️.' : 'Sensores ativados'); };
+    } else { msg.textContent = 'Tire a 1ª foto para começar o guia de sobreposição.'; msg.classList.remove('action'); msg.onclick = null; }
+    return;
+  }
+  $('#guideData').classList.remove('hidden'); msg.classList.add('hidden');
   $('#gTurn').textContent = `${g.dTurn >= 0 ? '→' : '←'} ${Math.abs(g.dTurn).toFixed(0)}°`;
   $('#gTilt').textContent = `${g.dTilt >= 0 ? '↑' : '↓'} ${Math.abs(g.dTilt).toFixed(0)}°`;
   $('#gTurnTarget').textContent = `alvo ${g.target.toFixed(0)}° ${g.vertical ? '(vertical)' : ''}`;
@@ -345,7 +390,10 @@ function updateGuide() {
   const scale = g.target * 1.5, bar = $('#gBar');
   bar.style.width = Math.min(100, (g.measured / scale) * 100) + '%';
   $('#gBarTarget').style.left = (100 / 1.5) + '%';
-  bar.className = g.measured > g.target * 1.25 ? 'bad' : g.measured >= g.target * 0.6 ? 'ok' : '';
+  const state = g.measured > g.target * 1.25 ? 'bad' : g.measured >= g.target * 0.6 ? 'ok' : 'low';
+  bar.className = state === 'low' ? '' : state;
+  const gs = $('#gState'); gs.className = 'gstate ' + state;
+  gs.textContent = state === 'ok' ? '✓ ok, fotografe' : state === 'bad' ? '⚠ passou, volte' : (g.vertical ? '⇅ incline mais' : '↻ gire mais');
 }
 function maybeAutoShoot() {
   if (st.busy || Date.now() - st.lastShot < 1200) return;
@@ -360,10 +408,16 @@ $('#autoBtn').onclick = () => {
 /* ---------------- Estação ---------------- */
 function updateStationBtn() { $('#stationBtn').textContent = 'Estação ' + st.session.station; }
 $('#stationBtn').onclick = async () => {
-  st.session.station += 1; await putSession(st.session); updateStationBtn();
-  toast(`Estação ${st.session.station}: novo ponto de tomada (panorâmica a partir daqui)`); updateGuide();
+  const prev = st.session.station;
+  st.session.station = Math.max(prev, ...st.photos.map((p) => p.station)) + 1; await putSession(st.session); updateStationBtn(); updateGuide();
+  toast(`Estação ${st.session.station}: novo ponto de tomada`, 5000, { label: 'Desfazer', fn: async () => {
+    st.session.station = prev; await putSession(st.session); updateStationBtn(); updateGuide(); toast(`Voltou para a estação ${prev}`);
+  } });
 };
-function updateCount() { $('#hudCount').textContent = `${st.photos.length} foto${st.photos.length === 1 ? '' : 's'}`; }
+function updateCount() {
+  const n = st.photos.length, pend = st.photos.filter((p) => !p.exported).length;
+  const el = $('#hudCount'); el.textContent = `${n} foto${n === 1 ? '' : 's'}` + (pend && pend < n ? ` · ${pend} a exportar` : '');
+}
 
 /* ---------------- Captura + EXIF ---------------- */
 function dms(deg) {
@@ -598,6 +652,7 @@ let galleryUrls = [];
 async function renderGallery() {
   galleryUrls.forEach(URL.revokeObjectURL); galleryUrls = [];
   const g = $('#gallery'); g.innerHTML = '';
+  if (!st.photos.length) g.innerHTML = '<p class="empty">Nenhuma foto neste levantamento ainda. Volte e abra a câmera.</p>';
   let lastSt = null;
   for (const p of [...st.photos].reverse()) {
     if (p.station !== lastSt) { const h = document.createElement('div'); h.className = 'gal-station'; h.textContent = 'Estação ' + p.station; g.appendChild(h); lastSt = p.station; }
@@ -814,9 +869,9 @@ function download(blob, name) {
 const NOFIX_ACC = 50;
 const WEAK_H = 30, WEAK_V = 60; // modo "fraco": o drone RTK (cm) manda, o celular só ajuda a achar vizinhos
 const GPS_MODES = {
-  weak: 'Fraco (drone RTK georreferencia; celular só ajuda)',
-  normal: 'Normal (precisão informada pelo celular)',
-  none: 'Não usar (fotos sem GPS)',
+  weak: 'Fraco – drone RTK manda (recomendado)',
+  normal: 'Normal – precisão do celular',
+  none: 'Não usar – fotos sem GPS',
 };
 function geoRows() {
   const withFix = st.photos.filter((p) => p.lat != null);
@@ -957,7 +1012,10 @@ $('#exportBtn').onclick = async () => {
       download(blob, `${safeName(st.session.name)}${parts > 1 ? `_parte${k + 1}de${parts}` : ''}.zip`);
       await new Promise((r) => setTimeout(r, 1500));
     }
-    toast('Exportação concluída: veja a pasta Downloads', 3500);
+    const now = Date.now();
+    for (const ph of st.photos) { ph.exported = now; await putPhotoMeta(ph); }
+    st.session.lastExport = now; await putSession(st.session); updateCount();
+    toast(`Exportação concluída (${st.photos.length} fotos): veja a pasta Downloads`, 4000);
   } catch (e) { toast('Erro na exportação: ' + e.message, 5000); }
   finally { btn.disabled = false; btn.textContent = 'Exportar projeto ODM (ZIP)'; }
 };
@@ -965,7 +1023,7 @@ $('#exportBtn').onclick = async () => {
 /* ---------------- Navegação ---------------- */
 $('#toSettings').onclick = () => show('settings');
 $('#toCoverage').onclick = () => { show('coverage'); fillStationSel(); activateTab(document.querySelector('.tab.active').dataset.tab); };
-$$('.back').forEach((b) => (b.onclick = () => { show('cam'); layout(); }));
+$$('.back').forEach((b) => (b.onclick = () => { if (st.stream) { show('cam'); layout(); updateCount(); } else { show('start'); loadSessions(st.session && st.session.id); } }));
 function activateTab(name) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   $$('.tabpane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
@@ -1010,7 +1068,7 @@ $('#startBtn').onclick = async () => {
     await openSession($('#sessionSelect').value);
     show('cam');
     await startCamera();
-    startGeo(); keepAwake();
+    startGeo(); keepAwake(); updateGuide(); applyGhostShift();
     if (navigator.storage?.persist) navigator.storage.persist();
     layout();
   } catch (e) {

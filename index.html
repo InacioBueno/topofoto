@@ -25,9 +25,14 @@
     <label class="field">Levantamento
       <select id="sessionSelect"></select>
     </label>
-    <button id="newSessionBtn" class="btn ghost">+ Novo levantamento</button>
+    <p id="exportStatus" class="export-status"></p>
+    <div id="newSessionForm" class="new-session hidden">
+      <input id="newSessionName" type="text" aria-label="Nome do novo levantamento">
+      <div class="row2"><button id="newSessionCancel" class="btn ghost">Cancelar</button><button id="newSessionOk" class="btn primary">Criar</button></div>
+    </div>
+    <div class="row2"><button id="newSessionBtn" class="btn ghost">+ Novo levantamento</button><button id="startExportBtn" class="btn ghost">⬇ Exportar</button></div>
     <button id="startBtn" class="btn primary big">Abrir câmera</button>
-    <a href="tutorial.html" class="btn ghost" style="text-align:center;text-decoration:none">📘 Tutorial</a>
+    <a href="tutorial.html" class="btn ghost linkbtn">📘 Tutorial</a>
     <p class="hint">O app pede acesso à câmera, à localização e aos sensores de movimento. As fotos ficam guardadas neste celular até você exportar.</p>
     <p id="startErr" class="err"></p>
   </div>
@@ -50,55 +55,58 @@
   </div>
 
   <div id="guide" class="guide">
-    <div class="guide-row"><span>Giro desde a última</span><b id="gTurn">—</b><span class="muted" id="gTurnTarget"></span></div>
+    <button id="guideMsg" class="guide-msg hidden"></button>
+    <div id="guideData">
+    <div class="guide-row big"><span>Giro desde a última</span><b id="gTurn">—</b></div>
+    <div class="guide-row"><span class="muted" id="gTurnTarget"></span><b id="gState" class="gstate"></b></div>
     <div class="guide-row"><span>Inclinação</span><b id="gTilt">—</b></div>
     <div class="guide-row"><span>Deslocamento</span><b id="gMove">—</b></div>
     <div class="bar"><div id="gBar"></div><div id="gBarTarget"></div></div>
+    </div>
   </div>
 
+  <div id="chipRow">
+    <button id="lensBtn" class="chip" aria-label="Trocar lente">1x</button>
+    <button id="stationBtn" class="chip" aria-label="Nova estação">Estação 1</button>
+    <button id="autoBtn" class="chip" aria-label="Disparo automático por giro">Auto: off</button>
+  </div>
   <div id="controls">
-    <button id="toCoverage" class="round" title="Cobertura">🗺️</button>
-    <div class="ctrl-mid">
-      <button id="lensBtn" class="chip" title="Trocar câmera/lente">1x</button>
-      <button id="stationBtn" class="chip" title="Nova estação">Estação 1</button>
-      <button id="shutter" aria-label="Fotografar"><span></span></button>
-      <button id="autoBtn" class="chip" title="Disparo automático por giro">Auto: off</button>
-    </div>
-    <button id="toSettings" class="round" title="Ajustes">⚙️</button>
+    <button id="toCoverage" class="round" aria-label="Levantamento: cobertura, fotos e exportação">🗺️</button>
+    <button id="shutter" aria-label="Fotografar"><span></span></button>
+    <button id="toSettings" class="round" aria-label="Ajustes">⚙️</button>
   </div>
 
   <div id="overlayCtl">
+    <span class="ctl-label">Indo para</span>
     <button class="dirBtn" data-dir="left" title="Movendo para a esquerda">◀</button>
     <button class="dirBtn" data-dir="up" title="Movendo para cima">▲</button>
     <button class="dirBtn" data-dir="none" title="Sem deslocamento">●</button>
     <button class="dirBtn" data-dir="down" title="Movendo para baixo">▼</button>
     <button class="dirBtn" data-dir="right" title="Movendo para a direita">▶</button>
+    <span id="dirLabel" class="ctl-label on"></span>
+    <span class="ctl-label" aria-hidden="true">👻</span>
     <input id="opacity" type="range" min="0" max="90" value="40" aria-label="Transparência da foto anterior">
   </div>
-  <div id="toast"></div>
+  <div id="lensAsk" class="hidden" role="dialog" aria-labelledby="lensAskTitle">
+    <p id="lensAskTitle"><b>Qual lente é esta câmera?</b><br><span class="muted">Compare o enquadramento com o app de câmera da Samsung.</span></p>
+    <div id="lensAskBtns"></div>
+  </div>
 </section>
 
 <!-- Ajustes -->
 <section id="settings" class="screen panel">
-  <header><button class="back">←</button><h2>Ajustes</h2></header>
+  <header><button class="back" aria-label="Voltar">←</button><h2>Ajustes</h2></header>
   <div class="panel-body">
+    <h3 class="group">Em campo</h3>
     <label class="field">Sobreposição alvo: <b id="ovVal">70%</b>
       <input id="overlap" type="range" min="40" max="90" step="5" value="70">
     </label>
     <p class="hint">Fotogrametria terrestre costuma pedir 70–80% entre fotos vizinhas. A foto anterior aparece deslocada para mostrar onde a nova deve começar.</p>
-    <label class="field">Aparelho
-      <select id="profileSel">
-        <option value="auto">Detectar automaticamente</option>
-        <option value="s23u">Samsung Galaxy S23 Ultra</option>
-        <option value="generic">Outro (focal manual)</option>
-      </select>
-    </label>
-    <p id="profileInfo" class="hint"></p>
     <div id="lensWrap">
       <label class="field">Lente da câmera em uso
         <select id="lensSel"></select>
       </label>
-      <p class="hint">O botão de lente na câmera alterna entre as câmeras traseiras que o Chrome libera. Confira aqui qual lente é cada uma (compare o enquadramento com o app de câmera da Samsung) e o app lembra. Para fotogrametria use a <b>Principal 1x</b>; a ultra-angular ajuda em corredores apertados, mas processe em um grupo de calibração separado.</p>
+      <p class="hint">O botão de lente na câmera alterna entre as câmeras traseiras que o Chrome libera. Na primeira vez em cada câmera o app pergunta qual lente é; aqui você corrige se precisar. Para fotogrametria use a <b>Principal 1x</b>; a ultra-angular ajuda em corredores apertados, mas processe em um grupo de calibração separado.</p>
     </div>
     <div id="focalWrap">
       <label class="field">Focal equivalente 35 mm: <b id="focalVal">26 mm</b>
@@ -107,27 +115,35 @@
       <p class="hint">Define o campo de visão usado no guia de giro e no mapa de cobertura.</p>
     </div>
     <p id="lensInfo" class="hint"></p>
-    <label class="field">Qualidade JPEG: <b id="qVal">92</b>
-      <input id="quality" type="range" min="70" max="100" step="1" value="92">
-    </label>
+    <label class="check"><input id="gridChk" type="checkbox" checked> Mostrar grade de terços</label>
+    <label class="check"><input id="beepChk" type="checkbox" checked> Vibrar ao fotografar</label>
+    <h3 class="group">Exportação e técnico</h3>
     <label class="field">GPS do celular na exportação para o ODM
       <select id="gpsModeSel"></select>
     </label>
     <p class="hint">Com drone RTK use <b>Fraco</b>: as fotos do celular entram com precisão de 30 m (horizontal) e 60 m (vertical), e quem georreferencia é o drone. As fotos continuam guardando o GPS original; isto só muda o que sai na exportação.</p>
-    <label class="check"><input id="gridChk" type="checkbox" checked> Mostrar grade de terços</label>
+    <label class="field">Aparelho
+      <select id="profileSel">
+        <option value="auto">Detectar automaticamente</option>
+        <option value="s23u">Samsung Galaxy S23 Ultra</option>
+        <option value="generic">Outro (focal manual)</option>
+      </select>
+    </label>
+    <p id="profileInfo" class="hint"></p>
+    <label class="field">Qualidade JPEG: <b id="qVal">92</b>
+      <input id="quality" type="range" min="70" max="100" step="1" value="92">
+    </label>
     <label class="check"><input id="hiresChk" type="checkbox" checked> Usar foto em resolução máxima quando o navegador permitir</label>
-    <label class="check"><input id="beepChk" type="checkbox" checked> Vibrar ao fotografar</label>
-    <div class="sep"></div>
     <button id="calibBtn" class="btn ghost">Ativar sensores de movimento (iPhone)</button>
     <p id="sensorInfo" class="hint"></p>
     <p id="camInfo" class="hint"></p>
-    <a href="tutorial.html" class="btn ghost" style="display:block;text-align:center;text-decoration:none">📘 Abrir o tutorial</a>
+    <a href="tutorial.html" class="btn ghost linkbtn">📘 Abrir o tutorial</a>
   </div>
 </section>
 
 <!-- Cobertura -->
 <section id="coverage" class="screen panel">
-  <header><button class="back">←</button><h2>Cobertura</h2>
+  <header><button class="back" aria-label="Voltar">←</button><h2>Levantamento</h2>
     <div class="tabs"><button class="tab active" data-tab="map">Mapa</button><button class="tab" data-tab="sphere">Direções</button><button class="tab" data-tab="list">Fotos</button><button class="tab" data-tab="gcp">Pontos</button></div>
   </header>
   <div class="tabpane active" id="tab-map">
@@ -186,11 +202,12 @@
   <div id="viewerStage"><img id="viewerImg" alt=""><div id="marks"></div></div>
   <div id="markHint" class="hidden">Toque no centro do alvo</div>
   <div id="markList"></div>
+  <button id="viewerClose" class="viewer-close" aria-label="Fechar">✕</button>
   <div class="viewer-bar">
     <span id="viewerInfo"></span>
     <button id="markBtn" class="btn primary">📍 Marcar alvo</button>
-    <button id="viewerDel" class="btn danger">Apagar</button>
-    <button id="viewerClose" class="btn ghost">Fechar</button>
+    <span class="spacer"></span>
+    <button id="viewerDel" class="btn danger small">🗑 Apagar</button>
   </div>
 </div>
 
@@ -207,6 +224,8 @@
     <button id="loupeOk" class="btn primary">Salvar marcação</button>
   </div>
 </div>
+
+<div id="toast"><span id="toastMsg"></span><button id="toastAct" class="hidden"></button></div>
 
 <script src="vendor/piexif.js"></script>
 <script src="vendor/jszip.min.js"></script>
