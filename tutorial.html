@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0f14">
+<title>Tutorial Topofoto – captura terrestre para o OpenDroneMap</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+  :root{--bg:#0b0f14;--panel:#121a23;--line:#243241;--fg:#e8eef5;--muted:#9fb1c4;--accent:#ffb300;--ok:#2ecc71;--bad:#ff6b6b;--blue:#3fa9f5}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  main{max-width:780px;margin:0 auto;padding:1.5rem 1.1rem 4rem}
+  header.top{display:flex;align-items:center;gap:.8rem;margin-bottom:.5rem}
+  header.top img{width:52px;height:52px}
+  h1{font-size:1.6rem;margin:0;line-height:1.2}
+  .sub{color:var(--muted);margin:.2rem 0 1.2rem}
+  h2{font-size:1.25rem;margin:2.2rem 0 .6rem;padding-top:.6rem;border-top:1px solid var(--line);scroll-margin-top:1rem}
+  h2 .n{display:inline-block;background:var(--accent);color:#111;border-radius:8px;padding:0 .5rem;margin-right:.4rem;font-size:1rem}
+  h3{font-size:1.05rem;margin:1.4rem 0 .4rem;color:var(--accent)}
+  a{color:var(--blue)}
+  code,kbd{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.05rem .35rem;font-size:.9em}
+  pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.8rem;overflow:auto;font-size:.85rem;line-height:1.45}
+  .box{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:.7rem .9rem;margin:1rem 0}
+  .box.ok{border-left-color:var(--ok)} .box.bad{border-left-color:var(--bad)} .box.info{border-left-color:var(--blue)}
+  .box p{margin:.3rem 0}
+  table{width:100%;border-collapse:collapse;font-size:.92rem;margin:.6rem 0}
+  th,td{border-bottom:1px solid var(--line);padding:.45rem .4rem;text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:600}
+  nav.toc{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:.6rem 1rem}
+  nav.toc ol{margin:.3rem 0;padding-left:1.3rem}
+  .btn{display:inline-block;background:var(--accent);color:#111;text-decoration:none;font-weight:700;border-radius:12px;padding:.7rem 1.1rem;margin:.3rem 0}
+  ul,ol{padding-left:1.3rem} li{margin:.25rem 0}
+  .muted{color:var(--muted)}
+  @media print{body{background:#fff;color:#000}.btn{display:none}.box,pre,nav.toc,code{background:#f4f4f4;color:#000}}
+</style>
+</head>
+<body>
+<main>
+<header class="top"><img src="icons/icon.svg" alt=""><div><h1>Tutorial Topofoto</h1></div></header>
+<p class="sub">Captura de fotos de chão para modelo 3D de imóvel, junto com o voo de drone, processado no OpenDroneMap (ODM / WebODM). Feito para o Samsung Galaxy S23 Ultra, mas funciona em qualquer Android com Chrome.</p>
+<a class="btn" href="./">Abrir o app</a>
+
+<nav class="toc"><b>Conteúdo</b>
+<ol>
+  <li><a href="#instalar">Instalar no celular</a></li>
+  <li><a href="#planejar">Planejar o levantamento</a></li>
+  <li><a href="#lentes">Lentes do S23 Ultra</a></li>
+  <li><a href="#captura">Captura em campo com sobreposição</a></li>
+  <li><a href="#cobertura">Conferir a cobertura</a></li>
+  <li><a href="#gcp">Pontos de controle (GCP)</a></li>
+  <li><a href="#exportar">Exportar</a></li>
+  <li><a href="#webodm">Processar no WebODM com as fotos do drone</a></li>
+  <li><a href="#problemas">Problemas comuns</a></li>
+</ol>
+</nav>
+
+<h2 id="instalar"><span class="n">1</span>Instalar no celular</h2>
+<ol>
+  <li>No S23 Ultra, abra o <b>Chrome</b> em <a href="./">inaciobueno.github.io/topofoto</a>.</li>
+  <li>Toque em <kbd>⋮</kbd> → <b>Instalar app</b> (ou "Adicionar à tela inicial"). Ele abre em tela cheia, como um app normal, e funciona sem internet. Só o mapa de satélite precisa de rede.</li>
+  <li>Abra e toque em <b>Abrir câmera</b>. Permita <b>câmera</b>, <b>localização</b> (precisa) e <b>sensores de movimento</b>.</li>
+  <li>Antes de cada campo, faça um "8" no ar com o celular para calibrar a bússola.</li>
+</ol>
+<div class="box info"><p>As fotos ficam guardadas <b>dentro do app, no celular</b>, até você exportar. Não limpe os dados do Chrome antes de exportar.</p></div>
+
+<h2 id="planejar"><span class="n">2</span>Planejar o levantamento</h2>
+<p>O drone cobre telhados e o terreno visto de cima. O celular completa o que o drone não vê: fachadas sob beirais, corredores laterais, varandas, áreas internas e o que fica embaixo de árvores.</p>
+<ul>
+  <li>Crie um <b>levantamento</b> por imóvel ou por dia (tela inicial → <b>+ Novo levantamento</b>). O nome vai para o nome dos arquivos.</li>
+  <li>Divida o imóvel em trechos: cada fachada, cada corredor, cada cômodo. Para cada trecho, decida entre <b>faixa</b> (andar ao longo) e <b>estação</b> (girar parado no lugar).</li>
+  <li>Espalhe os <b>alvos de controle</b> antes de fotografar: pelo menos 5, bem distribuídos e visíveis do drone e do chão. Meça com GNSS RTK.</li>
+  <li>Prefira dia nublado ou luz uniforme. Sol forte com sombra dura atrapalha a junção das fotos.</li>
+</ul>
+
+<h2 id="lentes"><span class="n">3</span>Lentes do S23 Ultra</h2>
+<p>O app reconhece o S23 Ultra e grava no EXIF a focal real de cada lente. Assim o ODM separa cada lente em um grupo de calibração próprio.</p>
+<table>
+<tr><th>Botão</th><th>Lente</th><th>Focal real / 35 mm</th><th>Quando usar</th></tr>
+<tr><td><b>1x</b></td><td>Principal 200 MP, f/1.7</td><td>6,3 mm / 23 mm</td><td><b>Padrão para tudo.</b> Melhor nitidez e menor distorção.</td></tr>
+<tr><td>0,6x</td><td>Ultra-angular 12 MP, f/2.2</td><td>2,2 mm / 13 mm</td><td>Corredores estreitos e cômodos pequenos, onde não há como se afastar.</td></tr>
+<tr><td>3x</td><td>Tele 10 MP, f/2.4</td><td>7,9 mm / 69 mm</td><td>Detalhes distantes (topo de fachada alta). Use pouco.</td></tr>
+<tr><td>10x</td><td>Tele 10 MP, f/4.9</td><td>27,2 mm / 230 mm</td><td>Evite em fotogrametria.</td></tr>
+</table>
+<ul>
+  <li>O botão de lente (<b>1x</b>) na câmera alterna entre as câmeras traseiras que o Chrome libera. Na primeira vez, compare o enquadramento com o app de câmera da Samsung e, em <b>⚙️ → Lente da câmera em uso</b>, indique qual lente é cada uma. O app lembra.</li>
+  <li><b>Não use zoom com os dedos.</b> O app fixa o zoom em 1x para a focal não mudar entre fotos.</li>
+  <li>Pelo navegador a foto sai em cerca de 12 MP (os 200 MP só existem no app da Samsung). Em <b>⚙️</b> aparece a resolução real. Para fotogrametria, 12 MP nítidos rendem mais que 200 MP com ruído.</li>
+</ul>
+
+<h2 id="captura"><span class="n">4</span>Captura em campo com sobreposição</h2>
+<h3>O fantasma da foto anterior</h3>
+<p>Depois de cada foto, ela aparece <b>semitransparente</b> sobre a câmera, <b>deslocada</b> conforme a sobreposição alvo (70% por padrão). Mova o celular até que o que se repete case com o fantasma e fotografe. É o mesmo princípio das faixas do aerolevantamento.</p>
+<ul>
+  <li>As setas <kbd>◀ ▲ ● ▼ ▶</kbd> à direita dizem <b>para onde você vai</b>: ▶ andando ou girando para a direita, ▲ subindo a inclinação etc. <kbd>●</kbd> mostra o fantasma sem deslocamento, para repetir um enquadramento.</li>
+  <li>A barrinha vertical ajusta a transparência do fantasma.</li>
+  <li>Em <b>⚙️ → Sobreposição alvo</b> use <b>70–80%</b>. Suba para 80% em superfícies lisas (paredes pintadas, vidro) e em lugares escuros.</li>
+</ul>
+<h3>Painel do guia (canto superior esquerdo)</h3>
+<ul>
+  <li><b>Giro desde a última</b>: quantos graus você girou desde a última foto, e o <b>alvo</b> calculado pela lente e pela sobreposição (≈22° na 1x com 70%).</li>
+  <li>A barra fica <span style="color:var(--ok)">verde</span> na faixa certa e <span style="color:var(--bad)">vermelha</span> se passou do ponto, o que deixa um buraco na cobertura. Nesse caso volte um pouco.</li>
+  <li><b>Deslocamento</b>: distância andada desde a última foto, pelo GPS. É só uma referência, porque o GPS do celular oscila de 3 a 10 m.</li>
+  <li><b>Auto: on</b> fotografa sozinho quando o giro atinge o alvo. É ótimo em estações: gire devagar e deixe o app disparar.</li>
+</ul>
+<h3>Duas formas de fotografar</h3>
+<table>
+<tr><th>Faixa (andar)</th><th>Estação (girar parado)</th></tr>
+<tr><td>Fachadas, muros, corredores. Ande paralelo à superfície, a uma distância constante (2–5 m), câmera perpendicular. Uma foto a cada passo, conferindo o fantasma. Faça uma segunda faixa mais alta ou inclinada se a parede for alta.</td>
+<td>Cômodos, varandas, pátios. Toque em <b>Estação</b> para iniciar um novo ponto e gire 360° com a sobreposição. Repita inclinando para cima (+30°) e para baixo (−30°). Depois <b>mude de lugar</b>: só girar sem trocar de posição não gera 3D.</td></tr>
+</table>
+<div class="box bad"><p><b>Regra de ouro:</b> o 3D nasce da <b>mudança de ponto de vista</b>. Estações precisam de várias posições (de 1 a 2 m entre elas) e faixas precisam andar. Fotos tiradas girando no mesmo ponto só servem para panorama.</p></div>
+<h3>Ligar o chão ao drone</h3>
+<ul>
+  <li>Faça <b>fotos de transição</b>: de longe, mostrando a fachada inteira com o telhado e o terreno, e depois se aproximando. O drone deve ter fotos oblíquas baixas (45°) das mesmas fachadas.</li>
+  <li>Fotografe os mesmos elementos marcantes dos dois lados: quinas, portões, beirais e os alvos.</li>
+  <li>Ao entrar em casa, fotografe a porta de fora para dentro e de dentro para fora, para ligar o interno ao externo.</li>
+</ul>
+<h3>Dicas de qualidade</h3>
+<ul>
+  <li>Segure firme e espere a foto terminar (o botão fica amarelo enquanto grava). Foto tremida é foto perdida.</li>
+  <li>O botão de <b>volume</b> também dispara a foto.</li>
+  <li>Evite pessoas, carros e objetos se movendo na cena.</li>
+  <li>A tela fica ligada enquanto o app estiver aberto. Leve bateria extra.</li>
+</ul>
+
+<h2 id="cobertura"><span class="n">5</span>Conferir a cobertura</h2>
+<p>Toque em <b>🗺️</b> na câmera:</p>
+<ul>
+  <li><b>Mapa</b>: cada foto aparece como um cone na direção em que a câmera olhava. Laranja é horizontal, azul-claro é para cima e roxo é para baixo. O cone azul é você agora. Use para achar fachadas ou trechos sem foto. Dentro de casa o GPS erra, então use o mapa como referência aproximada.</li>
+  <li><b>Direções</b>: para cada estação, um gráfico direção × inclinação. Cada retângulo verde é uma foto. As áreas escuras ainda não foram cobertas, e a moldura azul é para onde a câmera aponta agora.</li>
+  <li><b>Fotos</b>: galeria agrupada por estação. Toque para ver em tela cheia, marcar alvos ou apagar.</li>
+</ul>
+
+<h2 id="gcp"><span class="n">6</span>Pontos de controle (GCP)</h2>
+<p>São os pontos de controle que dão <b>precisão cartográfica</b> ao modelo. O GPS do celular serve apenas como posição aproximada.</p>
+<h3>Cadastrar as coordenadas</h3>
+<ol>
+  <li>Em 🗺️ → <b>Pontos</b>, confira o <b>sistema de coordenadas</b> (padrão <code>EPSG:31983</code>, SIRGAS 2000 / UTM 23S; use 22S = 31982, 24S = 31984 conforme sua região).</li>
+  <li>Toque em <b>Importar CSV/TXT</b> e escolha o arquivo exportado do RTK, com uma linha por ponto:
+<pre>nome;E;N;h
+GCP01;333444,12;7395000,55;812,30
+GCP02;333450,00;7395010,00;811,00</pre>
+  Vírgula, ponto e vírgula, tab ou espaço funcionam, e vírgula decimal também. O cabeçalho é ignorado.</li>
+  <li>Ou toque em <b>+ Ponto</b> e digite. Também dá para marcar primeiro e preencher as coordenadas depois.</li>
+</ol>
+<h3>Marcar o alvo nas fotos</h3>
+<ol>
+  <li>Em <b>Fotos</b>, abra uma foto onde o alvo aparece e toque em <b>📍 Marcar alvo</b>.</li>
+  <li>Toque sobre o alvo. Abre uma <b>lupa</b>: toque nela para mover a cruz até o <b>centro exato</b> do alvo e use <kbd>+</kbd>/<kbd>−</kbd> para mudar o zoom (até 16×).</li>
+  <li>Escolha o ponto na lista e toque em <b>Salvar marcação</b>.</li>
+  <li>Marque cada ponto em <b>pelo menos 3 fotos</b>, de ângulos diferentes. Na aba Pontos, a linha fica verde quando o ponto tem 3 fotos e coordenadas.</li>
+</ol>
+<div class="box"><p>Alvo bom: xadrez preto e branco de 30–50 cm, plano, firme, sem reflexo, visível do drone e de onde você fotografa no chão.</p></div>
+
+<h2 id="exportar"><span class="n">7</span>Exportar</h2>
+<p>Em 🗺️ → <b>Fotos</b> → <b>Exportar projeto ODM (ZIP)</b>. O arquivo vai para a pasta <b>Downloads</b> do celular. Acima de 120 fotos ele é dividido em partes. Passe para o computador por cabo, Google Drive ou Quick Share.</p>
+<table>
+<tr><th>Arquivo</th><th>Para que serve</th></tr>
+<tr><td><code>images/</code></td><td>JPGs com EXIF: GPS (WGS84), precisão em metros (GPSDOP), direção, aparelho, focal real e 35 mm. O nome leva a lente, ex.: <code>Casa_0012_main.jpg</code>.</td></tr>
+<tr><td><code>geo.txt</code></td><td>Posição + precisão horizontal/vertical de cada foto, no formato do ODM. Fotos sem GPS recebem a posição mais próxima no tempo com precisão de 50 m, para o ODM não confiar nelas.</td></tr>
+<tr><td><code>gcp_list.txt</code></td><td>Pontos de controle com os pixels marcados nas fotos de chão (só aparece se houver marcações com coordenadas).</td></tr>
+<tr><td><code>gcp_marcacoes.csv</code></td><td>Todas as marcações, inclusive de pontos ainda sem coordenadas.</td></tr>
+<tr><td><code>posicoes.csv</code></td><td>Direção, inclinação, rolagem, estação e lente de cada foto.</td></tr>
+<tr><td><code>LEIA-ME_ODM.txt</code></td><td>Resumo do levantamento e instruções.</td></tr>
+</table>
+<p>Os botões <b>geo.txt</b>, <b>CSV</b> e, na aba Pontos, <b>gcp_list.txt</b> baixam cada arquivo separado.</p>
+
+<h2 id="webodm"><span class="n">8</span>Processar no WebODM com as fotos do drone</h2>
+<h3>Montar a pasta do projeto</h3>
+<pre>projeto/
+  images/        ← fotos do drone + fotos do Topofoto, todas juntas
+  geo.txt        ← do Topofoto (só lista as fotos de chão; o drone usa o próprio EXIF)
+  gcp_list.txt   ← pontos marcados no chão + marcados no drone (passo abaixo)</pre>
+<h3>Completar os GCPs nas fotos do drone</h3>
+<ol>
+  <li>No WebODM, abra o <b>GCP Interface</b> (ou use o GCP Editor Pro).</li>
+  <li>Carregue o <code>gcp_list.txt</code> do Topofoto e as fotos do drone.</li>
+  <li>Marque os <b>mesmos pontos, com o mesmo nome</b>, em pelo menos 3 fotos do drone cada.</li>
+  <li>Salve o <code>gcp_list.txt</code> final, que passa a conter as marcações do chão e do drone.</li>
+</ol>
+<h3>Criar a tarefa</h3>
+<ol>
+  <li>WebODM → <b>Select Images and GCP</b> → selecione <b>todas as fotos</b> + <code>geo.txt</code> + <code>gcp_list.txt</code>.</li>
+  <li>Opções sugeridas como ponto de partida:
+<pre>--feature-quality ultra
+--min-num-features 16000
+--matcher-neighbors 24
+--pc-quality high
+--mesh-size 1000000
+--use-3dmesh</pre></li>
+  <li>Linha de comando (Docker), equivalente:
+<pre>docker run -ti --rm -v /caminho/projeto:/datasets/code opendronemap/odm \
+  --project-path /datasets --feature-quality ultra --min-num-features 16000 \
+  --matcher-neighbors 24 --pc-quality high --mesh-size 1000000 --use-3dmesh</pre></li>
+</ol>
+<div class="box info">
+<p><b>Com gcp_list.txt</b>, o ODM georreferencia pelos pontos e ignora o GPS das fotos. Adicione <code>--use-exif</code> ou <code>--force-gps</code> só se quiser combinar os dois.</p>
+<p><b>Altitude:</b> a do celular é elipsoidal (WGS84) e a do drone costuma ser ortométrica (nível do mar). A diferença pode passar de 5 m no Brasil, e os GCPs resolvem isso.</p>
+</div>
+<h3>Se a reconstrução se partir em pedaços</h3>
+<ul>
+  <li>Aumente <code>--matcher-neighbors</code> (32, 48) ou use <code>0</code> (triangulação pelas posições).</li>
+  <li>Faltam fotos de transição entre o drone e o chão. Volte e complete.</li>
+  <li>Confira se as fotos de chão têm 70–80% de sobreposição e mudança de ponto de vista (ver regra de ouro).</li>
+</ul>
+
+<h2 id="problemas"><span class="n">9</span>Problemas comuns</h2>
+<table>
+<tr><th>Sintoma</th><th>O que fazer</th></tr>
+<tr><td>"Dir" com asterisco ou direção errada</td><td>Faça um "8" no ar para calibrar a bússola. Afaste-se de metal e de ímãs (capinhas magnéticas atrapalham).</td></tr>
+<tr><td>GPS ±30 m ou "sem sinal"</td><td>Normal em área interna. A foto vale do mesmo jeito: a geometria vem da sobreposição e dos GCPs.</td></tr>
+<tr><td>Botão de lente diz que só há uma câmera</td><td>O Chrome desse aparelho libera só a principal. Use a 1x, que é a melhor para fotogrametria.</td></tr>
+<tr><td>Câmera preta</td><td>Feche outros apps de câmera. Em Configurações do Android → Apps → Chrome → Permissões, libere a câmera.</td></tr>
+<tr><td>Exportação travou</td><td>Com muitas fotos, espere: o ZIP é montado no celular. Se faltar memória, exporte por partes, criando um levantamento por trecho.</td></tr>
+<tr><td>App desatualizado</td><td>Feche e abra de novo com internet. A versão nova carrega sozinha.</td></tr>
+</table>
+
+<p class="muted" style="margin-top:3rem">Topofoto · código em <a href="https://github.com/InacioBueno/topofoto">github.com/InacioBueno/topofoto</a> · formatos do ODM: <a href="https://docs.opendronemap.org/geo/">geo.txt</a>, <a href="https://docs.opendronemap.org/gcp/">gcp_list.txt</a>.</p>
+</main>
+</body>
+</html>
