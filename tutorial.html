@@ -136,11 +136,11 @@
 <p>São os pontos de controle que dão <b>precisão cartográfica</b> ao modelo. O GPS do celular serve apenas como posição aproximada.</p>
 <h3>Cadastrar as coordenadas</h3>
 <ol>
-  <li>Em 🗺️ → <b>Pontos</b>, confira o <b>sistema de coordenadas</b> (padrão <code>EPSG:31983</code>, SIRGAS 2000 / UTM 23S; use 22S = 31982, 24S = 31984 conforme sua região).</li>
+  <li>Em 🗺️ → <b>Pontos</b>, confira o <b>sistema de coordenadas</b>: o padrão é <code>EPSG:31982</code>, SIRGAS 2000 / UTM 22S, que atende Castro e a maior parte do Paraná. A lista também oferece 21S, 23S e 24S, para trabalhos em outras regiões.</li>
   <li>Toque em <b>Importar CSV/TXT</b> e escolha o arquivo exportado do RTK, com uma linha por ponto:
 <pre>nome;E;N;h
-GCP01;333444,12;7395000,55;812,30
-GCP02;333450,00;7395010,00;811,00</pre>
+GCP01;594312,45;7263108,72;1003,25
+GCP02;594330,10;7263121,04;1002,80</pre>
   Vírgula, ponto e vírgula, tab ou espaço funcionam, e vírgula decimal também. O cabeçalho é ignorado.</li>
   <li>Ou toque em <b>+ Ponto</b> e digite. Também dá para marcar primeiro e preencher as coordenadas depois.</li>
 </ol>

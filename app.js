@@ -700,7 +700,7 @@ $('#loupeOk').onclick = async () => {
 const marksOf = (name) => st.photos.flatMap((p) => (p.marks || []).filter((m) => m.gcp === name).map((m) => ({ p, m })));
 
 function renderGcpTable() {
-  $('#gcpProj').value = st.session.proj || 'EPSG:31983';
+  $('#gcpProj').value = st.session.proj || 'EPSG:31982';
   const t = $('#gcpTable'); t.innerHTML = '';
   if (!gcps().length) { t.innerHTML = '<p class="hint">Nenhum ponto ainda. Importe as coordenadas do RTK ou marque um alvo numa foto (Fotos → abrir foto → 📍).</p>'; return; }
   gcps().forEach((g, i) => {
@@ -725,7 +725,7 @@ function renderGcpTable() {
     t.appendChild(row);
   });
 }
-$('#gcpProj').onchange = async (e) => { st.session.proj = e.target.value.trim() || 'EPSG:31983'; await saveSession(); };
+$('#gcpProj').onchange = async (e) => { st.session.proj = e.target.value.trim() || 'EPSG:31982'; await saveSession(); };
 $('#gcpAdd').onclick = async () => {
   const name = (prompt('Nome do ponto:', 'P' + (gcps().length + 1)) || '').trim().replace(/\s+/g, '_'); if (!name) return;
   if (gcps().some((g) => g.name === name)) return toast('Já existe um ponto com esse nome');
@@ -750,15 +750,37 @@ $('#gcpFile').onchange = async (e) => {
     const ex = gcps().find((g) => g.name === name);
     if (ex) { Object.assign(ex, { x, y, z }); updated++; } else { gcps().push({ name, x, y, z }); added++; }
   }
-  await saveSession(); renderGcpTable(); toast(`${added} pontos importados, ${updated} atualizados`, 3000);
+  await saveSession(); renderGcpTable();
+  const warn = checkGcpZone();
+  toast(`${added} pontos importados, ${updated} atualizados` + (warn ? ' · ' + warn : ''), warn ? 7000 : 3000);
 };
+// Lat/lon (WGS84 ≈ SIRGAS 2000) → UTM sul, para conferir se os pontos importados estão perto das fotos
+function toUtmSouth(lat, lon, zone) {
+  const a = 6378137, f = 1 / 298.257222101, k0 = 0.9996, e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+  const phi = lat * D2R, lam = lon * D2R, lam0 = (zone * 6 - 183) * D2R;
+  const N = a / Math.sqrt(1 - e2 * Math.sin(phi) ** 2), T = Math.tan(phi) ** 2, C = ep2 * Math.cos(phi) ** 2, A = Math.cos(phi) * (lam - lam0);
+  const M = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * phi - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * phi) + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * phi) - (35 * e2 ** 3 / 3072) * Math.sin(6 * phi));
+  const E = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T ** 2 + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000;
+  const Nn = k0 * (M + N * Math.tan(phi) * (A ** 2 / 2 + (5 - T + 9 * C + 4 * C ** 2) * A ** 4 / 24 + (61 - 58 * T + T ** 2 + 600 * C - 330 * ep2) * A ** 6 / 720)) + 10000000;
+  return [E, Nn];
+}
+function checkGcpZone() {
+  const m = /^EPSG:319(7[89]|8\d)$/.exec(st.session.proj || 'EPSG:31982'); if (!m) return '';
+  const zone = +(st.session.proj || 'EPSG:31982').slice(-2) - 60; // 31982 → 22
+  const ph = st.photos.find((p) => p.lat != null), g = gcps().find((q) => q.x != null && q.y != null);
+  if (!ph || !g) return '';
+  const [E, N] = toUtmSouth(ph.lat, ph.lon, zone), d = Math.hypot(g.x - E, g.y - N);
+  if (d < 5000) return '';
+  if (Math.hypot(g.y - E, g.x - N) < 5000) return 'Atenção: parece que E e N estão trocados no arquivo.';
+  return `Atenção: os pontos estão a ${(d / 1000).toFixed(0)} km das fotos. Confira o sistema (${st.session.proj || 'EPSG:31982'}, fuso ${zone}S).`;
+}
 function gcpListTxt() {
   const lines = [];
   for (const g of gcps()) {
     if ([g.x, g.y].some((v) => v == null || isNaN(v))) continue;
     for (const { p, m } of marksOf(g.name)) lines.push([g.x, g.y, g.z ?? 0, m.x.toFixed(2), m.y.toFixed(2), fileName(p), g.name].join(' '));
   }
-  return lines.length ? [st.session.proj || 'EPSG:31983', ...lines].join('\n') + '\n' : null;
+  return lines.length ? [st.session.proj || 'EPSG:31982', ...lines].join('\n') + '\n' : null;
 }
 function marksCsv() {
   const rows = st.photos.flatMap((p) => (p.marks || []).map((m) => [m.gcp, fileName(p), m.x.toFixed(2), m.y.toFixed(2)].join(',')));
@@ -817,7 +839,7 @@ function gcpReadme() {
   if (!gcps().length) return '';
   const st_ = gcps().map((g) => `    ${g.name}: ${marksOf(g.name).length} foto(s)${g.x == null ? ' · SEM COORDENADAS (fora do gcp_list.txt)' : ''}`).join('\n');
   return `
-PONTOS DE CONTROLE MARCADOS NO TOPOFOTO (${st.session.proj || 'EPSG:31983'})
+PONTOS DE CONTROLE MARCADOS NO TOPOFOTO (${st.session.proj || 'EPSG:31982'})
 ${st_}
   - gcp_list.txt já traz os pixels marcados nas fotos de chão. Quando há gcp_list.txt, o ODM georreferencia pelos
     pontos e ignora o GPS das fotos (use --use-exif ou --force-gps só se quiser combinar).
@@ -864,7 +886,7 @@ PRECISÃO
   - Altitude do celular é elipsoidal (WGS84); a do drone costuma ser ortométrica (nível do mar). A diferença
     (ondulação geoidal) pode passar de 5 m no Brasil.
   - Para precisão cartográfica use pontos de controle (gcp_list.txt) medidos com GNSS RTK, visíveis nas fotos de
-    drone e de chão. Formato: 1ª linha a projeção (ex.: EPSG:31983), depois
+    drone e de chão. Formato: 1ª linha a projeção (ex.: EPSG:31982, SIRGAS 2000 UTM 22S), depois
     geo_x geo_y geo_z im_x im_y nome_imagem nome_ponto  (mín. 5 pontos, cada um em 3+ fotos).
     A marcação dos pixels pode ser feita no GCP Interface do WebODM ou no GCP Editor Pro.
 ${gcpReadme()}`;
