@@ -1,5 +1,6 @@
 /* Topofoto — captura sequencial para fotogrametria terrestre (PWA) */
 'use strict';
+const APP_VERSION = '0.8.0';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -180,7 +181,8 @@ $('#deleteSessionBtn').onclick = async () => {
   if (pend && !confirm(`Confirma mesmo? ${pend} foto(s) não exportada(s) serão perdidas.`)) return;
   await deleteSession(id);
   if (localStorage.getItem('tf.session') === id) localStorage.removeItem('tf.session');
-  if (st.session && st.session.id === id) { st.session = null; st.photos = []; }
+  if (st.session && st.session.id === id) { st.session = null; st.photos = []; setGhost(null); }
+  if (localStorage.getItem('tf.lastGcp')) localStorage.removeItem('tf.lastGcp');
   await loadSessions();
   toast(`Levantamento "${name}" apagado`);
 };
@@ -1098,6 +1100,7 @@ $('#startBtn').onclick = async () => {
   }
 };
 
+document.querySelectorAll('.app-version').forEach((e) => (e.textContent = 'Topofoto v' + APP_VERSION));
 detectModel().then(updateLensUI);
 loadSessions().catch((e) => ($('#startErr').textContent = 'Erro no armazenamento local: ' + e.message));
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
