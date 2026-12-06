@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Topofoto</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Tela inicial -->
+<section id="start" class="screen active">
+  <div class="start-box">
+    <img src="icons/icon.svg" alt="" class="logo">
+    <h1>Topofoto</h1>
+    <p class="sub">Captura sequencial para fotogrametria terrestre</p>
+    <label class="field">Levantamento
+      <select id="sessionSelect"></select>
+    </label>
+    <button id="newSessionBtn" class="btn ghost">+ Novo levantamento</button>
+    <button id="startBtn" class="btn primary big">Abrir câmera</button>
+    <p class="hint">O app pede acesso à câmera, à localização e aos sensores de movimento. As fotos ficam guardadas neste celular até você exportar.</p>
+    <p id="startErr" class="err"></p>
+  </div>
+</section>
+
+<!-- Câmera -->
+<section id="cam" class="screen">
+  <div id="viewport">
+    <video id="video" playsinline muted autoplay></video>
+    <div id="ghostWrap"><img id="ghost" alt=""><div id="ghostEdge"></div></div>
+    <div id="grid"></div>
+    <div id="flash"></div>
+  </div>
+
+  <div id="hud" class="hud-top">
+    <div class="pill" id="hudGps">GPS —</div>
+    <div class="pill" id="hudDir">Dir —</div>
+    <div class="pill" id="hudPitch">Incl —</div>
+    <div class="pill" id="hudCount">0 fotos</div>
+  </div>
+
+  <div id="guide" class="guide">
+    <div class="guide-row"><span>Giro desde a última</span><b id="gTurn">—</b><span class="muted" id="gTurnTarget"></span></div>
+    <div class="guide-row"><span>Inclinação</span><b id="gTilt">—</b></div>
+    <div class="guide-row"><span>Deslocamento</span><b id="gMove">—</b></div>
+    <div class="bar"><div id="gBar"></div><div id="gBarTarget"></div></div>
+  </div>
+
+  <div id="controls">
+    <button id="toCoverage" class="round" title="Cobertura">🗺️</button>
+    <div class="ctrl-mid">
+      <button id="stationBtn" class="chip" title="Nova estação">Estação 1</button>
+      <button id="shutter" aria-label="Fotografar"><span></span></button>
+      <button id="autoBtn" class="chip" title="Disparo automático por giro">Auto: off</button>
+    </div>
+    <button id="toSettings" class="round" title="Ajustes">⚙️</button>
+  </div>
+
+  <div id="overlayCtl">
+    <button class="dirBtn" data-dir="left" title="Movendo para a esquerda">◀</button>
+    <button class="dirBtn" data-dir="up" title="Movendo para cima">▲</button>
+    <button class="dirBtn" data-dir="none" title="Sem deslocamento">●</button>
+    <button class="dirBtn" data-dir="down" title="Movendo para baixo">▼</button>
+    <button class="dirBtn" data-dir="right" title="Movendo para a direita">▶</button>
+    <input id="opacity" type="range" min="0" max="90" value="40" aria-label="Transparência da foto anterior">
+  </div>
+  <div id="toast"></div>
+</section>
+
+<!-- Ajustes -->
+<section id="settings" class="screen panel">
+  <header><button class="back">←</button><h2>Ajustes</h2></header>
+  <div class="panel-body">
+    <label class="field">Sobreposição alvo: <b id="ovVal">70%</b>
+      <input id="overlap" type="range" min="40" max="90" step="5" value="70">
+    </label>
+    <p class="hint">Fotogrametria terrestre costuma pedir 70–80% entre fotos vizinhas. A foto anterior aparece deslocada para mostrar onde a nova deve começar.</p>
+    <label class="field">Focal equivalente 35 mm (lente principal): <b id="focalVal">26 mm</b>
+      <input id="focal" type="range" min="13" max="77" step="1" value="26">
+    </label>
+    <p class="hint">A maioria dos celulares usa 24–28 mm na lente principal. Isso define o campo de visão usado no guia de giro e no mapa de cobertura.</p>
+    <label class="field">Qualidade JPEG: <b id="qVal">92</b>
+      <input id="quality" type="range" min="70" max="100" step="1" value="92">
+    </label>
+    <label class="check"><input id="gridChk" type="checkbox" checked> Mostrar grade de terços</label>
+    <label class="check"><input id="hiresChk" type="checkbox" checked> Usar foto em resolução máxima quando o navegador permitir</label>
+    <label class="check"><input id="beepChk" type="checkbox" checked> Vibrar ao fotografar</label>
+    <div class="sep"></div>
+    <button id="calibBtn" class="btn ghost">Ativar sensores de movimento (iPhone)</button>
+    <p id="sensorInfo" class="hint"></p>
+    <p id="camInfo" class="hint"></p>
+  </div>
+</section>
+
+<!-- Cobertura -->
+<section id="coverage" class="screen panel">
+  <header><button class="back">←</button><h2>Cobertura</h2>
+    <div class="tabs"><button class="tab active" data-tab="map">Mapa</button><button class="tab" data-tab="sphere">Direções</button><button class="tab" data-tab="list">Fotos</button></div>
+  </header>
+  <div class="tabpane active" id="tab-map">
+    <div id="map"></div>
+    <div class="map-ctl">
+      <button id="baseBtn" class="chip">Satélite</button>
+      <button id="centerBtn" class="chip">Centralizar</button>
+    </div>
+  </div>
+  <div class="tabpane" id="tab-sphere">
+    <div class="sphere-head">
+      <label>Estação <select id="stationSel"></select></label>
+      <span class="hint">Cada retângulo é uma foto (direção × inclinação). Áreas escuras ainda não foram cobertas.</span>
+    </div>
+    <canvas id="sphere"></canvas>
+  </div>
+  <div class="tabpane" id="tab-list">
+    <div class="list-actions">
+      <button id="exportBtn" class="btn primary">Exportar ZIP (fotos + CSV)</button>
+      <button id="csvBtn" class="btn ghost">Só CSV</button>
+    </div>
+    <p id="storageInfo" class="hint"></p>
+    <div id="gallery"></div>
+  </div>
+</section>
+
+<!-- Visualizador -->
+<div id="viewer" class="hidden">
+  <img id="viewerImg" alt="">
+  <div class="viewer-bar">
+    <span id="viewerInfo"></span>
+    <button id="viewerDel" class="btn danger">Apagar</button>
+    <button id="viewerClose" class="btn ghost">Fechar</button>
+  </div>
+</div>
+
+<script src="vendor/piexif.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

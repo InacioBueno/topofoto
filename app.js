@@ -1,0 +1,640 @@
+/* Topofoto — captura sequencial para fotogrametria terrestre (PWA) */
+'use strict';
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+
+/* ---------------- Configurações ---------------- */
+const DEFAULTS = { overlap: 70, focal: 26, quality: 92, grid: true, hires: true, vibrate: true, opacity: 40, dir: 'right', base: 'sat' };
+const cfg = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('tf.cfg') || '{}'));
+const saveCfg = () => localStorage.setItem('tf.cfg', JSON.stringify(cfg));
+
+/* ---------------- Estado ---------------- */
+const st = {
+  session: null,          // {id,name,created,station}
+  photos: [],             // metadados (sem blobs) do levantamento atual
+  stream: null, track: null, imageCapture: null,
+  geo: null,              // {lat,lon,alt,acc,altAcc,t}
+  ori: { heading: null, pitch: null, roll: null, src: '' },
+  iosOffset: null,
+  busy: false, auto: false, lastShot: 0,
+  ghostUrl: null, wakeLock: null,
+};
+
+/* ---------------- IndexedDB ---------------- */
+let dbp;
+function db() {
+  if (!dbp) dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('topofoto', 1);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      d.createObjectStore('sessions', { keyPath: 'id' });
+      const p = d.createObjectStore('photos', { keyPath: 'id' });
+      p.createIndex('session', 'session');
+      d.createObjectStore('blobs');   // id -> {full, preview}
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  return dbp;
+}
+async function tx(store, mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction(store, mode);
+    let out;
+    Promise.resolve(fn(t)).then((v) => (out = v));
+    t.oncomplete = () => res(out);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
+  });
+}
+const req2p = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const putSession = (s) => tx('sessions', 'readwrite', (t) => t.objectStore('sessions').put(s));
+const allSessions = () => tx('sessions', 'readonly', (t) => req2p(t.objectStore('sessions').getAll()));
+const sessionPhotos = (sid) => tx('photos', 'readonly', (t) => req2p(t.objectStore('photos').index('session').getAll(sid)));
+const getBlobs = (id) => tx('blobs', 'readonly', (t) => req2p(t.objectStore('blobs').get(id)));
+async function savePhoto(meta, blobs) {
+  await tx(['photos', 'blobs'], 'readwrite', (t) => { t.objectStore('photos').put(meta); t.objectStore('blobs').put(blobs, meta.id); });
+}
+async function deletePhoto(id) {
+  await tx(['photos', 'blobs'], 'readwrite', (t) => { t.objectStore('photos').delete(id); t.objectStore('blobs').delete(id); });
+}
+
+/* ---------------- Utilidades ---------------- */
+function toast(msg, ms = 2200) {
+  const el = $('#toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove('show'), ms);
+}
+function show(id) { $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); }
+const norm360 = (a) => ((a % 360) + 360) % 360;
+const angDiff = (a, b) => { let d = norm360(a - b); return d > 180 ? d - 360 : d; };
+function haversine(a, b) {
+  const R = 6371008.8, dLat = (b.lat - a.lat) * D2R, dLon = (b.lon - a.lon) * D2R;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * D2R) * Math.cos(b.lat * D2R) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+function fovs(focal) { // campo de visão do lado maior e menor (sensor 4:3 equivalente a 36 mm)
+  return { long: 2 * Math.atan(18 / focal) * R2D, short: 2 * Math.atan(13.5 / focal) * R2D };
+}
+function photoFov(p) { // horizontal/vertical da foto
+  const f = fovs(p.focal || cfg.focal);
+  return p.landscape ? { h: f.long, v: f.short } : { h: f.short, v: f.long };
+}
+const pad = (n, l = 2) => String(n).padStart(l, '0');
+function exifDate(d) { return `${d.getFullYear()}:${pad(d.getMonth() + 1)}:${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function blobToDataURL(b) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); }); }
+function dataURLToBlob(u) {
+  const [h, d] = u.split(','); const bin = atob(d); const a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return new Blob([a], { type: h.match(/:(.*?);/)[1] });
+}
+function canvasBlob(c, q) { return new Promise((res) => c.toBlob(res, 'image/jpeg', q)); }
+function safeName(s) { return (s || 'levantamento').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '_').slice(0, 40); }
+
+/* ---------------- Levantamentos ---------------- */
+async function loadSessions(selectId) {
+  let list = await allSessions();
+  if (!list.length) { const s = { id: uid(), name: 'Levantamento 1', created: Date.now(), station: 1 }; await putSession(s); list = [s]; }
+  list.sort((a, b) => b.created - a.created);
+  const sel = $('#sessionSelect'); sel.innerHTML = '';
+  for (const s of list) { const o = document.createElement('option'); o.value = s.id; o.textContent = s.name; sel.appendChild(o); }
+  sel.value = selectId || localStorage.getItem('tf.session') || list[0].id;
+  if (!sel.value) sel.value = list[0].id;
+  return list;
+}
+$('#newSessionBtn').onclick = async () => {
+  const name = prompt('Nome do levantamento (ex.: Casa Rua X – interno):', 'Levantamento ' + new Date().toLocaleDateString('pt-BR'));
+  if (!name) return;
+  const s = { id: uid(), name: name.trim(), created: Date.now(), station: 1 };
+  await putSession(s); await loadSessions(s.id);
+};
+
+async function openSession(id) {
+  const list = await allSessions();
+  st.session = list.find((s) => s.id === id) || list[0];
+  localStorage.setItem('tf.session', st.session.id);
+  st.photos = (await sessionPhotos(st.session.id)).sort((a, b) => a.seq - b.seq);
+  updateCount(); updateStationBtn();
+  const last = st.photos[st.photos.length - 1];
+  if (last) { const b = await getBlobs(last.id); if (b && b.preview) setGhost(b.preview); }
+  else setGhost(null);
+}
+
+/* ---------------- Câmera ---------------- */
+async function startCamera() {
+  stopCamera();
+  const constraints = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 4032 }, height: { ideal: 3024 }, aspectRatio: { ideal: 4 / 3 } } };
+  const stream = await navigator.mediaDevices.getUserMedia(constraints);
+  st.stream = stream; st.track = stream.getVideoTracks()[0];
+  const v = $('#video'); v.srcObject = stream; await v.play().catch(() => {});
+  st.imageCapture = ('ImageCapture' in window) ? new ImageCapture(st.track) : null;
+  try { // zoom 1x para manter a focal constante
+    const caps = st.track.getCapabilities ? st.track.getCapabilities() : {};
+    if (caps.zoom) await st.track.applyConstraints({ advanced: [{ zoom: Math.max(caps.zoom.min, 1) }] });
+  } catch (e) {}
+  const s = st.track.getSettings();
+  $('#camInfo').textContent = `Câmera: ${s.width}×${s.height} na prévia` + (st.imageCapture ? ' · foto em resolução máxima disponível' : ' · foto na resolução da prévia');
+  v.onloadedmetadata = layout; setTimeout(layout, 300);
+  st.track.onended = () => { if (document.visibilityState === 'visible' && $('#cam').classList.contains('active')) startCamera().catch(() => {}); };
+}
+function stopCamera() { if (st.stream) st.stream.getTracks().forEach((t) => t.stop()); st.stream = null; }
+
+function videoRect() {
+  const v = $('#video'), W = v.clientWidth, H = v.clientHeight, vw = v.videoWidth || 4, vh = v.videoHeight || 3;
+  const s = Math.min(W / vw, H / vh), w = vw * s, h = vh * s;
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+}
+function layout() {
+  const r = videoRect();
+  for (const el of [$('#ghostWrap'), $('#grid')]) Object.assign(el.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px', right: 'auto', bottom: 'auto' });
+  $('#grid').style.display = cfg.grid ? 'block' : 'none';
+  applyGhostShift();
+}
+window.addEventListener('resize', () => setTimeout(layout, 150));
+
+/* ---------------- Fantasma (foto anterior) ---------------- */
+function setGhost(blob) {
+  if (st.ghostUrl) URL.revokeObjectURL(st.ghostUrl);
+  st.ghostUrl = blob ? URL.createObjectURL(blob) : null;
+  const g = $('#ghost'); if (st.ghostUrl) { g.src = st.ghostUrl; g.style.display = ''; } else { g.removeAttribute('src'); g.style.display = 'none'; }
+}
+function applyGhostShift() {
+  const r = videoRect(), k = 1 - cfg.overlap / 100, g = $('#ghost');
+  let tx = 0, ty = 0;
+  if (cfg.dir === 'right') tx = -k * r.w;     // girando/andando para a direita: a anterior sai pela esquerda
+  if (cfg.dir === 'left') tx = k * r.w;
+  if (cfg.dir === 'up') ty = k * r.h;
+  if (cfg.dir === 'down') ty = -k * r.h;
+  g.style.transform = `translate(${tx}px,${ty}px)`;
+  g.style.opacity = cfg.opacity / 100;
+  $$('.dirBtn').forEach((b) => b.classList.toggle('on', b.dataset.dir === cfg.dir));
+}
+$$('.dirBtn').forEach((b) => (b.onclick = () => { cfg.dir = b.dataset.dir; saveCfg(); applyGhostShift(); updateGuide(); }));
+$('#opacity').value = cfg.opacity;
+$('#opacity').oninput = (e) => { cfg.opacity = +e.target.value; saveCfg(); applyGhostShift(); };
+
+/* ---------------- Sensores ---------------- */
+function startGeo() {
+  if (!('geolocation' in navigator)) { $('#hudGps').textContent = 'Sem GPS'; return; }
+  navigator.geolocation.watchPosition((p) => {
+    const c = p.coords;
+    st.geo = { lat: c.latitude, lon: c.longitude, alt: c.altitude, acc: c.accuracy, altAcc: c.altitudeAccuracy, t: p.timestamp };
+    const el = $('#hudGps'); el.textContent = `GPS ±${c.accuracy.toFixed(c.accuracy < 10 ? 1 : 0)} m`;
+    el.className = 'pill ' + (c.accuracy <= 5 ? 'ok' : c.accuracy <= 15 ? 'warn' : 'bad');
+    onGeoMap(); updateGuide();
+  }, (e) => { $('#hudGps').textContent = 'GPS: ' + (e.code === 1 ? 'negado' : 'sem sinal'); $('#hudGps').className = 'pill bad'; },
+  { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+}
+
+// Direção da câmera traseira a partir de alpha/beta/gamma (W3C: R = Rz(α)·Rx(β)·Ry(γ), câmera = -Z do aparelho)
+function camFromEuler(a, b, g) {
+  const ca = Math.cos(a * D2R), sa = Math.sin(a * D2R), cb = Math.cos(b * D2R), sb = Math.sin(b * D2R), cg = Math.cos(g * D2R), sg = Math.sin(g * D2R);
+  const x = -ca * sg - sa * sb * cg, y = -sa * sg + ca * sb * cg, z = -cb * cg;
+  const heading = norm360(Math.atan2(x, y) * R2D);
+  const pitch = Math.asin(Math.max(-1, Math.min(1, z))) * R2D;
+  const roll = Math.atan2(sg * cb, sb) * R2D;
+  return { heading, pitch, roll };
+}
+let smooth = null;
+function onOrientation(e, absolute) {
+  if (e.alpha == null || e.beta == null) return;
+  let alpha = e.alpha;
+  if (e.webkitCompassHeading != null) { // iOS: alpha é relativo; calibra com a bússola
+    const off = norm360(360 - e.webkitCompassHeading - e.alpha);
+    st.iosOffset = st.iosOffset == null ? off : norm360(st.iosOffset + angDiff(off, st.iosOffset) * 0.05);
+    alpha = norm360(e.alpha + st.iosOffset); st.ori.src = 'bússola iOS';
+  } else if (!absolute && !e.absolute) { st.ori.src = 'relativa (sem norte)'; } else st.ori.src = 'absoluta';
+  const o = camFromEuler(alpha, e.beta, e.gamma || 0);
+  if (!smooth) smooth = o;
+  else { smooth.heading = norm360(smooth.heading + angDiff(o.heading, smooth.heading) * 0.25); smooth.pitch += (o.pitch - smooth.pitch) * 0.25; smooth.roll += angDiff(o.roll, smooth.roll) * 0.25; }
+  Object.assign(st.ori, smooth);
+  scheduleHud();
+}
+let hudPending = false;
+function scheduleHud() { if (hudPending) return; hudPending = true; requestAnimationFrame(() => { hudPending = false; updateHud(); }); }
+function updateHud() {
+  const o = st.ori;
+  if (o.heading != null) {
+    $('#hudDir').textContent = `Dir ${o.heading.toFixed(0)}°${o.src.startsWith('relativa') ? '*' : ''}`;
+    $('#hudPitch').textContent = `Incl ${o.pitch >= 0 ? '+' : ''}${o.pitch.toFixed(0)}°`;
+  }
+  updateGuide(); liveMapHeading();
+  if ($('#tab-sphere').classList.contains('active') && $('#coverage').classList.contains('active')) drawSphere();
+  if (st.auto) maybeAutoShoot();
+}
+let sensorsOn = false;
+async function startSensors() {
+  if (sensorsOn) return true;
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') throw new Error('negado');
+    }
+  } catch (e) { $('#sensorInfo').textContent = 'Permissão de sensores de movimento não confirmada; tentando mesmo assim.'; }
+  if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', (e) => onOrientation(e, true));
+  else window.addEventListener('deviceorientation', (e) => onOrientation(e, false));
+  sensorsOn = true;
+  setTimeout(() => { $('#sensorInfo').textContent = st.ori.heading == null ? 'Nenhum dado de orientação recebido (o aparelho pode não ter giroscópio/bússola).' : `Orientação: ${st.ori.src}. Se a direção parecer errada, faça um "8" no ar com o celular para calibrar a bússola.`; }, 1500);
+  return true;
+}
+$('#calibBtn').onclick = startSensors;
+
+/* ---------------- Guia de sobreposição ---------------- */
+function currentFov() {
+  const v = $('#video'); const landscape = (v.videoWidth || 4) >= (v.videoHeight || 3);
+  const f = fovs(cfg.focal); return landscape ? { h: f.long, v: f.short, landscape } : { h: f.short, v: f.long, landscape };
+}
+function guideState() {
+  const last = st.photos.filter((p) => p.station === st.session.station).slice(-1)[0] || st.photos[st.photos.length - 1];
+  if (!last || st.ori.heading == null) return null;
+  const f = currentFov(), k = 1 - cfg.overlap / 100;
+  const dTurn = angDiff(st.ori.heading, last.heading ?? st.ori.heading);
+  const dTilt = st.ori.pitch - (last.pitch ?? st.ori.pitch);
+  const vertical = cfg.dir === 'up' || cfg.dir === 'down';
+  const measured = vertical ? Math.abs(dTilt) : Math.abs(dTurn);
+  const target = (vertical ? f.v : f.h) * k;
+  let move = null;
+  if (st.geo && last.lat != null) move = haversine(st.geo, last);
+  return { last, dTurn, dTilt, measured, target, move, vertical };
+}
+function updateGuide() {
+  if (!st.session) return;
+  const g = guideState();
+  if (!g) { $('#gTurn').textContent = '—'; $('#gTilt').textContent = '—'; $('#gMove').textContent = '—'; $('#gTurnTarget').textContent = ''; $('#gBar').style.width = '0'; return; }
+  $('#gTurn').textContent = `${g.dTurn >= 0 ? '→' : '←'} ${Math.abs(g.dTurn).toFixed(0)}°`;
+  $('#gTilt').textContent = `${g.dTilt >= 0 ? '↑' : '↓'} ${Math.abs(g.dTilt).toFixed(0)}°`;
+  $('#gTurnTarget').textContent = `alvo ${g.target.toFixed(0)}° ${g.vertical ? '(vertical)' : ''}`;
+  $('#gMove').textContent = g.move == null ? '—' : `${g.move.toFixed(1)} m`;
+  const scale = g.target * 1.5, bar = $('#gBar');
+  bar.style.width = Math.min(100, (g.measured / scale) * 100) + '%';
+  $('#gBarTarget').style.left = (100 / 1.5) + '%';
+  bar.className = g.measured > g.target * 1.25 ? 'bad' : g.measured >= g.target * 0.6 ? 'ok' : '';
+}
+function maybeAutoShoot() {
+  if (st.busy || Date.now() - st.lastShot < 1200) return;
+  const g = guideState(); if (!g) return;
+  if (g.measured >= g.target && g.measured <= g.target * 1.3) capture();
+}
+$('#autoBtn').onclick = () => {
+  st.auto = !st.auto; $('#autoBtn').textContent = 'Auto: ' + (st.auto ? 'on' : 'off'); $('#autoBtn').classList.toggle('on', st.auto);
+  toast(st.auto ? 'Disparo automático: gire devagar e o app fotografa ao atingir a sobreposição alvo.' : 'Disparo automático desligado', 3500);
+};
+
+/* ---------------- Estação ---------------- */
+function updateStationBtn() { $('#stationBtn').textContent = 'Estação ' + st.session.station; }
+$('#stationBtn').onclick = async () => {
+  st.session.station += 1; await putSession(st.session); updateStationBtn();
+  toast(`Estação ${st.session.station}: novo ponto de tomada (panorâmica a partir daqui)`); updateGuide();
+};
+function updateCount() { $('#hudCount').textContent = `${st.photos.length} foto${st.photos.length === 1 ? '' : 's'}`; }
+
+/* ---------------- Captura + EXIF ---------------- */
+function dms(deg) {
+  deg = Math.abs(deg); const d = Math.floor(deg), mf = (deg - d) * 60, m = Math.floor(mf), s = Math.round((mf - m) * 60 * 10000);
+  return [[d, 1], [m, 1], [s, 10000]];
+}
+function buildExif(base, meta) {
+  const ex = base || { '0th': {}, Exif: {}, GPS: {}, '1st': {}, thumbnail: null };
+  ex['0th'] = ex['0th'] || {}; ex.Exif = ex.Exif || {}; ex.GPS = {};
+  const I = piexif.ImageIFD, E = piexif.ExifIFD, G = piexif.GPSIFD;
+  const d = new Date(meta.t);
+  if (!ex['0th'][I.Make]) ex['0th'][I.Make] = 'Topofoto';
+  if (!ex['0th'][I.Model]) ex['0th'][I.Model] = 'Smartphone';
+  ex['0th'][I.Software] = 'Topofoto PWA';
+  ex['0th'][I.DateTime] = exifDate(d);
+  ex['0th'][I.ImageDescription] = `Topofoto #${meta.seq} est.${meta.station} dir=${fmt(meta.heading)} incl=${fmt(meta.pitch)} rol=${fmt(meta.roll)}`;
+  ex.Exif[E.DateTimeOriginal] = exifDate(d);
+  ex.Exif[E.DateTimeDigitized] = exifDate(d);
+  ex.Exif[E.FocalLengthIn35mmFilm] = Math.round(meta.focal);
+  const comment = JSON.stringify({ app: 'topofoto', seq: meta.seq, station: meta.station, heading: r2(meta.heading), pitch: r2(meta.pitch), roll: r2(meta.roll), acc: r2(meta.acc), session: st.session.name });
+  ex.Exif[E.UserComment] = 'ASCII\0\0\0' + comment;
+  if (meta.lat != null) {
+    ex.GPS[G.GPSVersionID] = [2, 3, 0, 0];
+    ex.GPS[G.GPSLatitudeRef] = meta.lat >= 0 ? 'N' : 'S'; ex.GPS[G.GPSLatitude] = dms(meta.lat);
+    ex.GPS[G.GPSLongitudeRef] = meta.lon >= 0 ? 'E' : 'W'; ex.GPS[G.GPSLongitude] = dms(meta.lon);
+    if (meta.alt != null) { ex.GPS[G.GPSAltitudeRef] = meta.alt < 0 ? 1 : 0; ex.GPS[G.GPSAltitude] = [Math.round(Math.abs(meta.alt) * 100), 100]; }
+    if (meta.acc != null) ex.GPS[G.GPSHPositioningError] = [Math.round(meta.acc * 100), 100];
+    ex.GPS[G.GPSMapDatum] = 'WGS-84';
+    const u = new Date(meta.geoT || meta.t);
+    ex.GPS[G.GPSDateStamp] = `${u.getUTCFullYear()}:${pad(u.getUTCMonth() + 1)}:${pad(u.getUTCDate())}`;
+    ex.GPS[G.GPSTimeStamp] = [[u.getUTCHours(), 1], [u.getUTCMinutes(), 1], [u.getUTCSeconds(), 1]];
+  }
+  if (meta.heading != null) { ex.GPS[G.GPSImgDirectionRef] = 'M'; ex.GPS[G.GPSImgDirection] = [Math.round(meta.heading * 100), 100]; }
+  ex['1st'] = {}; ex.thumbnail = null;
+  return ex;
+}
+const fmt = (v) => (v == null ? 'NA' : v.toFixed(1));
+const r2 = (v) => (v == null ? null : Math.round(v * 100) / 100);
+
+async function capture() {
+  if (st.busy || !st.stream) return;
+  st.busy = true; $('#shutter').classList.add('busy');
+  try {
+    const v = $('#video');
+    const f = currentFov();
+    const meta = {
+      id: uid(), session: st.session.id, seq: (st.photos.length ? st.photos[st.photos.length - 1].seq : 0) + 1,
+      station: st.session.station, t: Date.now(),
+      lat: st.geo?.lat ?? null, lon: st.geo?.lon ?? null, alt: st.geo?.alt ?? null, acc: st.geo?.acc ?? null, altAcc: st.geo?.altAcc ?? null, geoT: st.geo?.t ?? null,
+      heading: st.ori.heading, pitch: st.ori.pitch, roll: st.ori.roll, orisrc: st.ori.src,
+      focal: cfg.focal, landscape: f.landscape, dir: cfg.dir,
+    };
+    // prévia (também vira o fantasma) — sempre do quadro da prévia, alinha exatamente com o vídeo
+    const vw = v.videoWidth, vh = v.videoHeight, ps = Math.min(1, 1280 / Math.max(vw, vh));
+    const pc = document.createElement('canvas'); pc.width = Math.round(vw * ps); pc.height = Math.round(vh * ps);
+    pc.getContext('2d').drawImage(v, 0, 0, pc.width, pc.height);
+    $('#flash').classList.add('on'); setTimeout(() => $('#flash').classList.remove('on'), 60);
+    if (cfg.vibrate && navigator.vibrate) navigator.vibrate(40);
+    const preview = await canvasBlob(pc, 0.75);
+
+    let full = null;
+    if (cfg.hires && st.imageCapture) {
+      try { full = await st.imageCapture.takePhoto(); } catch (e) { console.warn('takePhoto falhou', e); }
+    }
+    if (full && full.type !== 'image/jpeg') { // alguns aparelhos devolvem PNG: converte para JPEG
+      try {
+        const bmp = await createImageBitmap(full), fc = document.createElement('canvas');
+        fc.width = bmp.width; fc.height = bmp.height; fc.getContext('2d').drawImage(bmp, 0, 0);
+        full = await canvasBlob(fc, cfg.quality / 100);
+      } catch (e) { full = null; }
+    }
+    if (!full) {
+      const fc = document.createElement('canvas'); fc.width = vw; fc.height = vh;
+      fc.getContext('2d').drawImage(v, 0, 0); full = await canvasBlob(fc, cfg.quality / 100);
+    }
+    // dimensões reais
+    try { const bmp = await createImageBitmap(full); meta.w = bmp.width; meta.h = bmp.height; bmp.close && bmp.close(); } catch (e) { meta.w = vw; meta.h = vh; }
+    // a foto em resolução máxima pode vir em outra orientação que a prévia; a prévia define retrato/paisagem
+    meta.landscape = f.landscape;
+    // EXIF (preserva o que o navegador já gravou, ex.: orientação)
+    let url = await blobToDataURL(full), base = null;
+    try { base = piexif.load(url); } catch (e) {}
+    try { url = piexif.insert(piexif.dump(buildExif(base, meta)), url); }
+    catch (e) { console.warn('EXIF com dados do aparelho falhou, regravando limpo', e); url = piexif.insert(piexif.dump(buildExif(null, meta)), piexif.remove(url)); }
+    const fullBlob = dataURLToBlob(url);
+    meta.size = fullBlob.size;
+    await savePhoto(meta, { full: fullBlob, preview });
+    st.photos.push(meta); st.lastShot = Date.now();
+    setGhost(preview); updateCount(); updateGuide(); addPhotoToMap(meta);
+    if (meta.lat == null) toast('Foto salva sem GPS (sem sinal ainda)');
+  } catch (e) {
+    console.error(e); toast('Erro ao fotografar: ' + e.message, 4000);
+  } finally { st.busy = false; $('#shutter').classList.remove('busy'); }
+}
+$('#shutter').onclick = capture;
+document.addEventListener('keydown', (e) => { if ($('#cam').classList.contains('active') && (e.key === 'AudioVolumeUp' || e.key === 'VolumeUp' || e.key === ' ')) { e.preventDefault(); capture(); } });
+
+/* ---------------- Mapa de cobertura ---------------- */
+let map, layers = {}, photoLayer, posMarker, accCircle, liveWedge, pathLine;
+const TILES = {
+  sat: () => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 19, maxZoom: 23, attribution: 'Imagem © Esri' }),
+  osm: () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 23, attribution: '© OpenStreetMap' }),
+};
+function destPoint(lat, lon, brg, dist) {
+  const R = 6371008.8, d = dist / R, b = brg * D2R, p1 = lat * D2R, l1 = lon * D2R;
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
+  const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+  return [p2 * R2D, l2 * R2D];
+}
+function wedge(lat, lon, heading, hfov, r) {
+  const pts = [[lat, lon]];
+  for (let i = 0; i <= 8; i++) pts.push(destPoint(lat, lon, heading - hfov / 2 + (hfov * i) / 8, r));
+  return pts;
+}
+function tiltColor(p) { return p == null ? '#aaa' : p > 30 ? '#3fe0f5' : p < -30 ? '#c77dff' : '#ffb300'; }
+function initMap() {
+  if (map) return;
+  map = L.map('map', { zoomControl: true, attributionControl: true }).setView([-15.78, -47.93], 4);
+  layers.sat = TILES.sat(); layers.osm = TILES.osm();
+  layers[cfg.base].addTo(map); $('#baseBtn').textContent = cfg.base === 'sat' ? 'Mapa' : 'Satélite';
+  photoLayer = L.layerGroup().addTo(map);
+  $('#baseBtn').onclick = () => { map.removeLayer(layers[cfg.base]); cfg.base = cfg.base === 'sat' ? 'osm' : 'sat'; layers[cfg.base].addTo(map); $('#baseBtn').textContent = cfg.base === 'sat' ? 'Mapa' : 'Satélite'; saveCfg(); };
+  $('#centerBtn').onclick = () => { if (st.geo) map.setView([st.geo.lat, st.geo.lon], 20); };
+}
+function addPhotoToMap(p) {
+  if (!map || p.lat == null) return;
+  const f = photoFov(p), r = 2.5;
+  const poly = L.polygon(p.heading == null ? wedge(p.lat, p.lon, 0, 359, 0.6) : wedge(p.lat, p.lon, p.heading, f.h, r),
+    { color: tiltColor(p.pitch), weight: 1, fillOpacity: 0.18 });
+  poly.bindPopup(() => {
+    const div = document.createElement('div'); div.style.width = '200px';
+    div.innerHTML = `<b>#${p.seq}</b> · est. ${p.station}<br>dir ${fmt(p.heading)}° · incl ${fmt(p.pitch)}°<br>GPS ±${p.acc ? p.acc.toFixed(1) : '?'} m<br>`;
+    const img = document.createElement('img'); img.style.width = '100%'; img.style.marginTop = '4px'; div.appendChild(img);
+    getBlobs(p.id).then((b) => { if (b) img.src = URL.createObjectURL(b.preview); });
+    return div;
+  });
+  poly.addTo(photoLayer);
+  L.circleMarker([p.lat, p.lon], { radius: 3, color: '#fff', weight: 1, fillColor: tiltColor(p.pitch), fillOpacity: 1 }).addTo(photoLayer);
+  redrawPath();
+}
+function redrawPath() {
+  if (!map) return;
+  const pts = st.photos.filter((p) => p.lat != null).map((p) => [p.lat, p.lon]);
+  if (pathLine) pathLine.remove();
+  pathLine = L.polyline(pts, { color: '#fff', weight: 1, opacity: 0.5, dashArray: '3 4' }).addTo(map);
+}
+function renderMap() {
+  initMap(); photoLayer.clearLayers();
+  st.photos.forEach(addPhotoToMap);
+  setTimeout(() => {
+    map.invalidateSize();
+    const pts = st.photos.filter((p) => p.lat != null).map((p) => [p.lat, p.lon]);
+    if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.3), { maxZoom: 21 });
+    else if (st.geo) map.setView([st.geo.lat, st.geo.lon], 19);
+  }, 50);
+  onGeoMap();
+}
+function onGeoMap() {
+  if (!map || !st.geo) return;
+  const ll = [st.geo.lat, st.geo.lon];
+  if (!posMarker) { posMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="pos-dot"></div>', iconSize: [16, 16], iconAnchor: [8, 8] }) }).addTo(map); accCircle = L.circle(ll, { radius: st.geo.acc, color: '#3fa9f5', weight: 1, fillOpacity: 0.08 }).addTo(map); }
+  posMarker.setLatLng(ll); accCircle.setLatLng(ll); accCircle.setRadius(st.geo.acc);
+  liveMapHeading();
+}
+let lastWedge = 0;
+function liveMapHeading() {
+  if (!map || !st.geo || st.ori.heading == null || !$('#coverage').classList.contains('active')) return;
+  if (Date.now() - lastWedge < 150) return; lastWedge = Date.now();
+  const pts = wedge(st.geo.lat, st.geo.lon, st.ori.heading, currentFov().h, 4);
+  if (!liveWedge) liveWedge = L.polygon(pts, { color: '#3fa9f5', weight: 2, fillOpacity: 0.25, interactive: false }).addTo(map);
+  else liveWedge.setLatLngs(pts);
+}
+
+/* ---------------- Esfera de direções (por estação) ---------------- */
+function fillStationSel() {
+  const sel = $('#stationSel'); const cur = sel.value;
+  const stations = [...new Set(st.photos.map((p) => p.station).concat([st.session.station]))].sort((a, b) => a - b);
+  sel.innerHTML = stations.map((s) => `<option value="${s}">${s}${s === st.session.station ? ' (atual)' : ''}</option>`).join('');
+  sel.value = cur && stations.includes(+cur) ? cur : st.session.station;
+}
+$('#stationSel').onchange = drawSphere;
+function drawSphere() {
+  const c = $('#sphere'), dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (!W || !H) return;
+  if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
+  const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const m = { l: 34, r: 8, t: 10, b: 24 }, w = W - m.l - m.r, h = H - m.t - m.b;
+  const X = (hd) => m.l + (hd / 360) * w, Y = (p) => m.t + ((90 - p) / 180) * h;
+  x.fillStyle = '#05080c'; x.fillRect(0, 0, W, H);
+  x.fillStyle = '#1a0f12'; x.fillRect(m.l, m.t, w, h);
+  const station = +$('#stationSel').value || st.session.station;
+  const ps = st.photos.filter((p) => p.station === station && p.heading != null);
+  x.save(); x.beginPath(); x.rect(m.l, m.t, w, h); x.clip();
+  for (const p of ps) {
+    const f = photoFov(p);
+    const top = Math.min(90, p.pitch + f.v / 2), bot = Math.max(-90, p.pitch - f.v / 2);
+    const nearPole = top >= 89 || bot <= -89;
+    const cosLat = Math.max(0.15, Math.cos(Math.min(Math.abs(top), Math.abs(bot), Math.abs(p.pitch)) * D2R));
+    const hw = nearPole ? 360 : Math.min(360, f.h / cosLat);
+    x.fillStyle = 'rgba(46,204,113,0.28)'; x.strokeStyle = 'rgba(46,204,113,0.8)';
+    for (const off of [-360, 0, 360]) {
+      const x0 = X(p.heading - hw / 2 + off), x1 = X(p.heading + hw / 2 + off);
+      x.fillRect(x0, Y(top), x1 - x0, Y(bot) - Y(top)); x.strokeRect(x0, Y(top), x1 - x0, Y(bot) - Y(top));
+    }
+  }
+  x.restore();
+  // grade
+  x.strokeStyle = 'rgba(255,255,255,.15)'; x.fillStyle = '#8fa3b8'; x.font = '11px system-ui'; x.lineWidth = 1;
+  for (let hd = 0; hd <= 360; hd += 45) { x.beginPath(); x.moveTo(X(hd), m.t); x.lineTo(X(hd), m.t + h); x.stroke(); x.fillText({ 0: 'N', 90: 'L', 180: 'S', 270: 'O', 360: 'N' }[hd] ?? hd, X(hd) - 4, H - 8); }
+  for (let p = -90; p <= 90; p += 30) { x.beginPath(); x.moveTo(m.l, Y(p)); x.lineTo(m.l + w, Y(p)); x.stroke(); x.fillText((p > 0 ? '+' : '') + p + '°', 2, Y(p) + 4); }
+  // mira atual
+  if (st.ori.heading != null && station === st.session.station) {
+    const f = currentFov(), cx = X(st.ori.heading), cy = Y(st.ori.pitch);
+    x.strokeStyle = '#3fa9f5'; x.lineWidth = 2;
+    x.strokeRect(cx - (f.h / 360) * w / 2, cy - (f.v / 180) * h / 2, (f.h / 360) * w, (f.v / 180) * h);
+    x.beginPath(); x.arc(cx, cy, 4, 0, 7); x.stroke();
+  }
+  x.fillStyle = '#e8eef5'; x.font = '12px system-ui';
+  x.fillText(`${ps.length} fotos nesta estação`, m.l + 6, m.t + 14);
+}
+
+/* ---------------- Galeria ---------------- */
+let galleryUrls = [];
+async function renderGallery() {
+  galleryUrls.forEach(URL.revokeObjectURL); galleryUrls = [];
+  const g = $('#gallery'); g.innerHTML = '';
+  let lastSt = null;
+  for (const p of [...st.photos].reverse()) {
+    if (p.station !== lastSt) { const h = document.createElement('div'); h.className = 'gal-station'; h.textContent = 'Estação ' + p.station; g.appendChild(h); lastSt = p.station; }
+    const fig = document.createElement('figure');
+    fig.innerHTML = `<img alt=""><figcaption>#${p.seq} · ${p.lat != null ? '±' + (p.acc || 0).toFixed(0) + ' m' : 'sem GPS'}</figcaption>`;
+    g.appendChild(fig);
+    getBlobs(p.id).then((b) => { if (b) { const u = URL.createObjectURL(b.preview); galleryUrls.push(u); fig.querySelector('img').src = u; } });
+    fig.onclick = () => openViewer(p);
+  }
+  const total = st.photos.reduce((s, p) => s + (p.size || 0), 0);
+  let info = `${st.photos.length} fotos · ${(total / 1048576).toFixed(1)} MB neste levantamento`;
+  if (navigator.storage?.estimate) { const e = await navigator.storage.estimate(); info += ` · espaço livre do app ≈ ${((e.quota - e.usage) / 1073741824).toFixed(1)} GB`; }
+  $('#storageInfo').textContent = info;
+}
+let viewerUrl = null, viewerPhoto = null;
+async function openViewer(p) {
+  viewerPhoto = p; const b = await getBlobs(p.id); if (!b) return;
+  if (viewerUrl) URL.revokeObjectURL(viewerUrl);
+  viewerUrl = URL.createObjectURL(b.full); $('#viewerImg').src = viewerUrl;
+  $('#viewerInfo').textContent = `#${p.seq} · est. ${p.station} · ${p.w}×${p.h} · dir ${fmt(p.heading)}° · incl ${fmt(p.pitch)}° · ${p.lat != null ? p.lat.toFixed(6) + ', ' + p.lon.toFixed(6) + ' ±' + p.acc.toFixed(1) + ' m' : 'sem GPS'}`;
+  $('#viewer').classList.remove('hidden');
+}
+$('#viewerClose').onclick = () => $('#viewer').classList.add('hidden');
+$('#viewerDel').onclick = async () => {
+  if (!viewerPhoto || !confirm(`Apagar a foto #${viewerPhoto.seq}?`)) return;
+  await deletePhoto(viewerPhoto.id); st.photos = st.photos.filter((p) => p.id !== viewerPhoto.id);
+  $('#viewer').classList.add('hidden'); updateCount(); renderGallery(); if (map) renderMap();
+  const last = st.photos[st.photos.length - 1]; if (last) getBlobs(last.id).then((b) => b && setGhost(b.preview)); else setGhost(null);
+};
+
+/* ---------------- Exportação ---------------- */
+function fileName(p) { return `${safeName(st.session.name)}_${pad(p.seq, 4)}.jpg`; }
+function csv() {
+  const head = 'label,latitude,longitude,altitude_m,h_acc_m,v_acc_m,heading_deg,tilt_deg,roll_deg,station,seq,datetime_utc,focal35_mm,width,height,orientation_src';
+  const rows = st.photos.map((p) => [fileName(p), p.lat ?? '', p.lon ?? '', p.alt ?? '', p.acc != null ? p.acc.toFixed(2) : '', p.altAcc != null ? p.altAcc.toFixed(2) : '',
+    p.heading != null ? p.heading.toFixed(2) : '', p.pitch != null ? p.pitch.toFixed(2) : '', p.roll != null ? p.roll.toFixed(2) : '',
+    p.station, p.seq, new Date(p.t).toISOString(), p.focal, p.w || '', p.h || '', `"${p.orisrc || ''}"`].join(','));
+  return [head, ...rows].join('\n');
+}
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+$('#csvBtn').onclick = () => download(new Blob([csv()], { type: 'text/csv' }), `${safeName(st.session.name)}_posicoes.csv`);
+$('#exportBtn').onclick = async () => {
+  if (!st.photos.length) return toast('Nenhuma foto ainda');
+  const PART = 120, parts = Math.ceil(st.photos.length / PART), btn = $('#exportBtn');
+  btn.disabled = true;
+  try {
+    for (let k = 0; k < parts; k++) {
+      const zip = new JSZip(), chunk = st.photos.slice(k * PART, (k + 1) * PART);
+      for (let i = 0; i < chunk.length; i++) {
+        btn.textContent = `Preparando ${k * PART + i + 1}/${st.photos.length}…`;
+        const b = await getBlobs(chunk[i].id); if (b) zip.file(fileName(chunk[i]), b.full);
+      }
+      if (k === 0) {
+        zip.file('posicoes.csv', csv());
+        zip.file('metadados.json', JSON.stringify({ levantamento: st.session.name, exportado: new Date().toISOString(), convencoes: { heading_deg: 'azimute magnético da câmera (0=N, horário)', tilt_deg: '0=horizonte, positivo para cima', roll_deg: 'giro em torno do eixo da câmera' }, fotos: st.photos }, null, 1));
+      }
+      btn.textContent = `Compactando parte ${k + 1}/${parts}…`;
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      download(blob, `${safeName(st.session.name)}${parts > 1 ? `_parte${k + 1}de${parts}` : ''}.zip`);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    toast('Exportação concluída: veja a pasta Downloads', 3500);
+  } catch (e) { toast('Erro na exportação: ' + e.message, 5000); }
+  finally { btn.disabled = false; btn.textContent = 'Exportar ZIP (fotos + CSV)'; }
+};
+
+/* ---------------- Navegação ---------------- */
+$('#toSettings').onclick = () => show('settings');
+$('#toCoverage').onclick = () => { show('coverage'); fillStationSel(); activateTab(document.querySelector('.tab.active').dataset.tab); };
+$$('.back').forEach((b) => (b.onclick = () => { show('cam'); layout(); }));
+function activateTab(name) {
+  $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+  $$('.tabpane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
+  if (name === 'map') renderMap();
+  if (name === 'sphere') { fillStationSel(); setTimeout(drawSphere, 30); }
+  if (name === 'list') renderGallery();
+}
+$$('.tab').forEach((t) => (t.onclick = () => activateTab(t.dataset.tab)));
+window.addEventListener('resize', () => { if ($('#tab-sphere').classList.contains('active')) drawSphere(); });
+
+/* ---------------- Ajustes (UI) ---------------- */
+function bindRange(id, key, label, suffix) {
+  const el = $('#' + id); el.value = cfg[key]; $('#' + label).textContent = cfg[key] + suffix;
+  el.oninput = () => { cfg[key] = +el.value; $('#' + label).textContent = cfg[key] + suffix; saveCfg(); applyGhostShift(); updateGuide(); };
+}
+bindRange('overlap', 'overlap', 'ovVal', '%');
+bindRange('focal', 'focal', 'focalVal', ' mm');
+bindRange('quality', 'quality', 'qVal', '');
+for (const [id, key] of [['gridChk', 'grid'], ['hiresChk', 'hires'], ['beepChk', 'vibrate']]) {
+  const el = $('#' + id); el.checked = cfg[key]; el.onchange = () => { cfg[key] = el.checked; saveCfg(); layout(); };
+}
+
+/* ---------------- Tela ligada ---------------- */
+async function keepAwake() { try { if ('wakeLock' in navigator) st.wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && st.session) {
+    keepAwake();
+    if (!st.track || st.track.readyState === 'ended') startCamera().catch(() => {});
+  }
+});
+
+/* ---------------- Início ---------------- */
+$('#startBtn').onclick = async () => {
+  $('#startErr').textContent = '';
+  try {
+    await startSensors();             // precisa do toque do usuário no iPhone
+    await openSession($('#sessionSelect').value);
+    show('cam');
+    await startCamera();
+    startGeo(); keepAwake();
+    if (navigator.storage?.persist) navigator.storage.persist();
+    layout();
+  } catch (e) {
+    show('start');
+    $('#startErr').textContent = e.name === 'NotAllowedError' ? 'Permissão da câmera negada. Libere nas configurações do navegador para este site.' : 'Não foi possível abrir a câmera: ' + e.message;
+  }
+};
+
+loadSessions().catch((e) => ($('#startErr').textContent = 'Erro no armazenamento local: ' + e.message));
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
